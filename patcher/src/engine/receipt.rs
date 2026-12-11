@@ -16,6 +16,19 @@ pub struct Receipt {
     pub filezilla_version: Option<String>,
     /// File names (relative to the FileZilla folder) installed by the patcher.
     pub files: Vec<String>,
+    /// A FileZilla file the patcher renamed out of the way and must restore on
+    /// unpatch (e.g. the original zlib1.dll saved as zlib1_fzdark.dll).
+    #[serde(default)]
+    pub backups: Vec<Backup>,
+}
+
+/// One renamed-aside original file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Backup {
+    /// The original file name to restore (e.g. "zlib1.dll").
+    pub original: String,
+    /// The name it was renamed to (e.g. "zlib1_fzdark.dll").
+    pub saved_as: String,
 }
 
 pub fn path_in(dir: &Path) -> PathBuf {
@@ -28,7 +41,6 @@ pub fn read(dir: &Path) -> Option<Receipt> {
     serde_json::from_str(&text).ok()
 }
 
-#[allow(dead_code)] // called by `patch` once the add-on ships
 pub fn write(dir: &Path, receipt: &Receipt) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(receipt).expect("receipt serializes");
     std::fs::write(path_in(dir), text)

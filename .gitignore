@@ -3,3 +3,6 @@
 **/*.rs.bk
 *.pdb
 .DS_Store
+
+# Add-on DLLs staged into the patcher by scripts/build.ps1
+/patcher/embedded/

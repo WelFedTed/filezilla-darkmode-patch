@@ -145,7 +145,7 @@ fn unpatch(path: Option<PathBuf>) -> Result<(), Error> {
         Some(removed) => {
             println!("Dark mode patch removed from {}", install.dir.display());
             for f in removed {
-                println!("  deleted {f}");
+                println!("  {f}");
             }
         }
     }

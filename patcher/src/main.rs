@@ -3,6 +3,7 @@
 
 mod cli;
 mod console;
+mod embedded;
 mod engine;
 mod gui;
 

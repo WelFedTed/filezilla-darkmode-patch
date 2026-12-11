@@ -33,7 +33,15 @@ try {
     if (-not $SkipTests) {
         Invoke-Step 'Run tests' { cargo test --workspace }
     }
-    Invoke-Step 'Build release' { cargo build --release --workspace }
+    # Build the add-on DLL and the zlib proxy first, then stage both so the
+    # patcher embeds the real DLLs (not the build.rs placeholders).
+    Invoke-Step 'Build add-on DLL' { cargo build -p fz-darkmode-addon --release }
+    Invoke-Step 'Build zlib proxy' { & (Join-Path $PSScriptRoot 'build-proxy.ps1') -OutDir (Join-Path $root 'target\release') }
+    $embedded = Join-Path $root 'patcher\embedded'
+    New-Item -ItemType Directory -Force $embedded | Out-Null
+    Copy-Item (Join-Path $root 'target\release\fz_darkmode.dll') (Join-Path $embedded 'fz_darkmode.dll') -Force
+    Copy-Item (Join-Path $root 'target\release\zlib1.dll') (Join-Path $embedded 'zlib1.dll') -Force
+    Invoke-Step 'Build patcher' { cargo build -p fz-darkmode-patcher --release }
 
     $dist = Join-Path $root 'dist'
     New-Item -ItemType Directory -Force $dist | Out-Null

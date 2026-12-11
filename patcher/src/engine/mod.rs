@@ -132,7 +132,13 @@ pub fn status(install: &Install, list: &CompatList) -> Status {
 
 /// Install the dark-mode add-on into `install`.
 pub fn patch(install: &Install, list: &CompatList, force: bool) -> Result<(), Error> {
+    use crate::embedded;
+
     let st = status(install, list);
+    if st.patched {
+        // Already patched: nothing to do (idempotent).
+        return Ok(());
+    }
     if st.compat != "tested" && !force {
         return Err(Error::Untested {
             version: st.version,
@@ -142,11 +148,73 @@ pub fn patch(install: &Install, list: &CompatList, force: bool) -> Result<(), Er
     if st.running {
         return Err(Error::Running);
     }
+    if !embedded::available() {
+        return Err(Error::AddonUnavailable);
+    }
     if !st.writable {
         return Err(Error::NotWritable(st.dir));
     }
-    // The installation step itself lands together with the add-on.
-    Err(Error::AddonUnavailable)
+
+    let dir = &install.dir;
+    let proxy = dir.join(embedded::PROXY_NAME);
+    let backup = dir.join(embedded::ORIGINAL_BACKUP_NAME);
+    let code = dir.join(embedded::CODE_DLL_NAME);
+
+    // We expect FileZilla's own zlib1.dll to be present and no stale backup.
+    if !proxy.is_file() {
+        return Err(Error::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!(
+                "{} not found; is this really FileZilla?",
+                embedded::PROXY_NAME
+            ),
+        )));
+    }
+    if backup.exists() {
+        return Err(Error::Io(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!(
+                "{} already exists; a previous patch may be half-installed — unpatch first",
+                embedded::ORIGINAL_BACKUP_NAME
+            ),
+        )));
+    }
+
+    // Each step records how to undo it, so a mid-way failure leaves FileZilla
+    // exactly as it was rather than with a broken zlib.
+    std::fs::rename(&proxy, &backup)?; // original zlib1.dll -> zlib1_fzdark.dll
+    let undo_rename = || {
+        let _ = std::fs::rename(&backup, &proxy);
+    };
+    if let Err(e) = std::fs::write(&code, embedded::FZ_DARKMODE_DLL) {
+        undo_rename();
+        return Err(e.into());
+    }
+    if let Err(e) = std::fs::write(&proxy, embedded::ZLIB1_PROXY_DLL) {
+        let _ = std::fs::remove_file(&code);
+        undo_rename();
+        return Err(e.into());
+    }
+
+    let receipt = receipt::Receipt {
+        patcher_version: PATCHER_VERSION.to_string(),
+        filezilla_version: install.version.clone(),
+        files: vec![
+            embedded::PROXY_NAME.to_string(),
+            embedded::CODE_DLL_NAME.to_string(),
+        ],
+        backups: vec![receipt::Backup {
+            original: embedded::PROXY_NAME.to_string(),
+            saved_as: embedded::ORIGINAL_BACKUP_NAME.to_string(),
+        }],
+    };
+    if let Err(e) = receipt::write(dir, &receipt) {
+        let _ = std::fs::remove_file(&proxy);
+        let _ = std::fs::remove_file(&code);
+        undo_rename();
+        return Err(e.into());
+    }
+    Ok(())
 }
 
 /// Remove everything a previous patch installed. Not being patched is not an
@@ -162,11 +230,23 @@ pub fn unpatch(install: &Install) -> Result<Option<Vec<String>>, Error> {
         return Err(Error::NotWritable(install.dir.clone()));
     }
     let mut removed = Vec::new();
+    // Delete the files we installed (our proxy zlib1.dll and the code DLL)...
     for name in rec.files.iter().filter(|n| receipt::is_safe_entry(n)) {
         match std::fs::remove_file(install.dir.join(name)) {
-            Ok(()) => removed.push(name.clone()),
+            Ok(()) => removed.push(format!("deleted {name}")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
+        }
+    }
+    // ...then restore each renamed-aside original (zlib1_fzdark.dll -> zlib1.dll).
+    for b in &rec.backups {
+        if !receipt::is_safe_entry(&b.original) || !receipt::is_safe_entry(&b.saved_as) {
+            continue;
+        }
+        let saved = install.dir.join(&b.saved_as);
+        if saved.is_file() {
+            std::fs::rename(saved, install.dir.join(&b.original))?;
+            removed.push(format!("restored {}", b.original));
         }
     }
     std::fs::remove_file(receipt::path_in(&install.dir))?;
