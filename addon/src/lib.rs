@@ -1,14 +1,25 @@
 //! FileZilla dark-mode add-on.
 //!
-//! This library is loaded into the FileZilla process. On load it starts one
-//! background thread that applies Windows dark-mode theming to FileZilla's
-//! windows (see [`theme`]) and keeps watching for windows opened later, such as
-//! dialogs and the Settings window.
+//! # How it loads
 //!
-//! It only ever calls documented, read-mostly Windows theming APIs on the host
-//! process's own windows; it does not modify filezilla.exe or any other file,
-//! and removing the add-on (see the patcher's `unpatch`) fully reverses it.
+//! FileZilla has no plugin interface, so the patcher installs a small
+//! `zlib1.dll` proxy next to FileZilla (the original is renamed to
+//! `zlib1_fzdark.dll`). That proxy forwards most zlib calls straight to the
+//! renamed original, but routes the checksum entry points (`crc32`, `adler32`)
+//! through this DLL. Resolving one of those at start-up makes the loader load
+//! this DLL — running [`DllMain`], which starts the theming — and our [`shim`]
+//! wrappers then hand the call to the real zlib, so FileZilla behaves exactly as
+//! before. The patcher reverses everything by renaming the original back;
+//! filezilla.exe itself is never modified.
+//!
+//! # What it does
+//!
+//! On load it starts one background thread that applies Windows dark-mode
+//! theming to FileZilla's windows (see [`theme`]) and keeps watching for windows
+//! opened later, such as dialogs and the Settings window. It only calls
+//! documented Windows theming APIs on the host process's own windows.
 
+mod shim;
 mod theme;
 
 use std::ffi::c_void;

@@ -6,8 +6,9 @@ license.workspace = true
 repository.workspace = true
 
 [lib]
-# Loaded into the FileZilla process; see src/lib.rs for how it is loaded and
-# src/theme.rs for what it does.
+# The code half of the add-on (see src/lib.rs). The companion zlib1.dll proxy
+# forwards a few early zlib calls here so this DLL is loaded into FileZilla at
+# start-up; those calls are served by src/shim.rs and passed to the real zlib.
 name = "fz_darkmode"
 crate-type = ["cdylib"]
 
