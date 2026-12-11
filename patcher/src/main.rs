@@ -6,10 +6,14 @@ mod console;
 mod embedded;
 mod engine;
 mod gui;
+mod update;
 
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // Remove the previous exe left behind by a self-update, if any.
+    update::cleanup();
+
     let args: Vec<_> = std::env::args_os().collect();
 
     if args.len() <= 1 {

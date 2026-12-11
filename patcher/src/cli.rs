@@ -49,6 +49,12 @@ pub enum Command {
         #[arg(long, value_name = "PATH")]
         path: Option<PathBuf>,
     },
+    /// Update the patcher itself to the latest GitHub release
+    Update {
+        /// Only report whether an update is available; do not install it
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 /// What `main` should do after parsing the arguments.
@@ -72,6 +78,7 @@ pub fn run(args: Vec<OsString>) -> Outcome {
         Command::Status { path, json } => status(path, json, &list),
         Command::Patch { path, force } => patch(path, force, &list),
         Command::Unpatch { path } => unpatch(path),
+        Command::Update { check } => update(check),
     };
     match result {
         Ok(()) => Outcome::Exit(0),
@@ -135,6 +142,34 @@ fn patch(path: Option<PathBuf>, force: bool, list: &CompatList) -> Result<(), Er
     }
     engine::patch(&install, list, force)?;
     println!("Dark mode patch installed in {}", install.dir.display());
+    Ok(())
+}
+
+fn update(check_only: bool) -> Result<(), Error> {
+    match crate::update::check()? {
+        None => {
+            println!(
+                "Already up to date (version {}).",
+                env!("CARGO_PKG_VERSION")
+            );
+        }
+        Some(upd) => {
+            println!("Update available: {} -> {}", upd.current, upd.version);
+            if check_only {
+                println!(
+                    "Run `fz-darkmode-patcher update` to install it, or see {}",
+                    upd.page
+                );
+                return Ok(());
+            }
+            println!("Downloading and verifying...");
+            crate::update::apply(&upd)?;
+            println!(
+                "Updated to {}. The new version is in place and runs next time you start the patcher.",
+                upd.version
+            );
+        }
+    }
     Ok(())
 }
 

@@ -31,6 +31,8 @@ pub enum Error {
     NotWritable(PathBuf),
     /// The dark-mode add-on is not part of this build yet.
     AddonUnavailable,
+    /// A self-update could not be checked for or applied.
+    Update(String),
     Io(std::io::Error),
 }
 
@@ -38,6 +40,7 @@ impl Error {
     pub fn exit_code(&self) -> u8 {
         match self {
             Error::Io(_) => 1,
+            Error::Update(_) => 1,
             Error::NotFound(_) => 3,
             Error::Untested { .. } => 4,
             Error::Running => 5,
@@ -66,6 +69,7 @@ impl fmt::Display for Error {
                 p.display()
             ),
             Error::AddonUnavailable => write!(f, "the dark mode add-on is not included in this build yet"),
+            Error::Update(m) => write!(f, "{m}"),
             Error::Io(e) => write!(f, "{e}"),
         }
     }

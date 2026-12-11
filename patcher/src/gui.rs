@@ -2,6 +2,7 @@
 //! Patch / Unpatch buttons arrive with the add-on.
 
 use crate::engine::{self, compat::CompatList, Status};
+use crate::update;
 use gpui::prelude::*;
 use gpui::{
     div, px, rgb, size, App, Application, Bounds, SharedString, TitlebarOptions, Window,
@@ -11,6 +12,7 @@ use std::rc::Rc;
 
 struct PatcherWindow {
     status: Result<Status, String>,
+    update: Option<update::Available>,
 }
 
 fn row(label: &'static str, value: impl Into<SharedString>) -> impl IntoElement {
@@ -65,6 +67,12 @@ impl Render for PatcherWindow {
             .text_color(rgb(0xe0e0e0))
             .child(div().text_xl().child("FileZilla Dark Mode Patcher"))
             .child(body)
+            .children(self.update.as_ref().map(|u| {
+                div().text_color(rgb(0x4ec9b0)).child(format!(
+                    "Update available: {} (you have {}). Run  fz-darkmode-patcher update  to install it.",
+                    u.version, u.current
+                ))
+            }))
             .child(
                 div()
                     .text_sm()
@@ -79,6 +87,8 @@ pub fn run() {
     let status = engine::locate(None)
         .map(|install| engine::status(&install, &list))
         .map_err(|e| e.to_string());
+    // Quick, best-effort check so the window can note a newer release.
+    let update = update::check_quiet();
 
     let platform = gpui_platform_windows::WindowsPlatform::new(false)
         .expect("failed to initialize the Windows platform");
@@ -93,7 +103,7 @@ pub fn run() {
                 }),
                 ..Default::default()
             },
-            move |_, cx| cx.new(|_| PatcherWindow { status }),
+            move |_, cx| cx.new(|_| PatcherWindow { status, update }),
         )
         .detach_and_log_err(cx);
         cx.activate(true);

@@ -38,13 +38,20 @@ fz-darkmode-patcher                     open the patcher window
 fz-darkmode-patcher status [--json]     show the detected FileZilla and patch state
 fz-darkmode-patcher patch [--force]     install the dark mode add-on
 fz-darkmode-patcher unpatch             remove it
+fz-darkmode-patcher update [--check]    update the patcher to the latest release
 fz-darkmode-patcher gui                 open the patcher window
 fz-darkmode-patcher --help
 ```
 
-Every command accepts `--path <folder>` to use a specific FileZilla folder (for
-example a portable copy) instead of the detected install. `patch` refuses an
-untested FileZilla version unless you pass `--force`.
+`status`, `patch` and `unpatch` accept `--path <folder>` to use a specific
+FileZilla folder (for example a portable copy) instead of the detected install.
+`patch` refuses an untested FileZilla version unless you pass `--force`.
+
+`update` checks this project's GitHub releases; if a newer one exists it
+downloads the new `fz-darkmode-patcher.exe`, verifies it against the published
+`.sha256`, and replaces itself in place (the new version runs the next time you
+start it). Pass `--check` to only report whether an update is available. The
+window also shows a note when a newer release is out.
 
 Patching a FileZilla in `Program Files` needs an **administrator terminal**;
 `status` tells you whether you have write access.
