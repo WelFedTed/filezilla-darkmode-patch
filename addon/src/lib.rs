@@ -20,6 +20,7 @@
 //! documented Windows theming APIs on the host process's own windows.
 
 mod shim;
+mod syscolor;
 mod theme;
 
 use std::ffi::c_void;
@@ -53,14 +54,25 @@ pub unsafe extern "system" fn DllMain(
 /// Applies theming, then rescans periodically so late-created windows are
 /// themed too. Runs for the life of the process.
 unsafe extern "system" fn worker(_param: *mut c_void) -> u32 {
-    // Put the process into dark app mode once; rescanning only walks windows.
+    // Put the process into dark app mode and redirect the system colors before
+    // wxWidgets builds and paints its windows, so they come up dark from the
+    // start with little or no flashing.
     theme::enable_app_dark_mode();
+    syscolor::install();
     let mut seen = theme::Seen::new();
+    let mut refreshed = false;
 
     loop {
+        // Catch modules (dialog DLLs) loaded since the last pass, then theme any
+        // windows opened later; both skip work already done, so this is cheap.
+        syscolor::install();
         theme::scan_windows(&mut seen);
-        // Rescan a few times a second so windows opened later are themed
-        // promptly; each scan skips windows already done, so this is cheap.
+        if !refreshed {
+            // Repaint anything that was already on screen before the hooks went
+            // in (e.g. a splash window).
+            syscolor::refresh_windows();
+            refreshed = true;
+        }
         std::thread::sleep(std::time::Duration::from_millis(400));
     }
 }
