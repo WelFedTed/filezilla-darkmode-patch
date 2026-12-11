@@ -111,7 +111,9 @@ fn status(path: Option<PathBuf>, json: bool, list: &CompatList) -> Result<(), Er
     );
     println!(
         "Dark mode patch  : {}",
-        if st.patched {
+        if st.outdated {
+            "installed (outdated; run `patch` to update it)"
+        } else if st.patched {
             "installed"
         } else {
             "not installed"

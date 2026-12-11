@@ -107,6 +107,9 @@ pub struct Status {
     pub compat: &'static str,
     pub compat_detail: Option<String>,
     pub patched: bool,
+    /// Patched, but with a different add-on than this patcher carries (e.g.
+    /// installed by an older version): `patch` will replace it.
+    pub outdated: bool,
     pub receipt: Option<receipt::Receipt>,
     pub running: bool,
     pub writable: bool,
@@ -120,6 +123,7 @@ pub fn status(install: &Install, list: &CompatList) -> Status {
         Some(Compat::Untested) | None => ("untested", None),
     };
     let receipt = receipt::read(&install.dir);
+    let outdated = receipt.is_some() && !installed_addon_is_current(&install.dir);
     Status {
         dir: install.dir.clone(),
         exe: install.exe.clone(),
@@ -127,6 +131,7 @@ pub fn status(install: &Install, list: &CompatList) -> Status {
         compat,
         compat_detail,
         patched: receipt.is_some(),
+        outdated,
         receipt,
         running: process::is_running(&install.exe),
         writable: is_writable(&install.dir),
@@ -134,13 +139,25 @@ pub fn status(install: &Install, list: &CompatList) -> Status {
     }
 }
 
-/// Install the dark-mode add-on into `install`.
+/// Whether the add-on files in `dir` are byte-for-byte the ones this patcher
+/// carries. A build without the add-on embedded can't tell, so says yes.
+fn installed_addon_is_current(dir: &Path) -> bool {
+    use crate::embedded;
+    if !embedded::available() {
+        return true;
+    }
+    let same = |name: &str, bytes: &[u8]| std::fs::read(dir.join(name)).is_ok_and(|b| b == bytes);
+    same(embedded::CODE_DLL_NAME, embedded::FILEZILLA_DARKMODE_DLL)
+        && same(embedded::PROXY_NAME, embedded::ZLIB1_PROXY_DLL)
+}
+
+/// Install the dark-mode add-on into `install`, or replace an outdated one.
 pub fn patch(install: &Install, list: &CompatList, force: bool) -> Result<(), Error> {
     use crate::embedded;
 
     let st = status(install, list);
-    if st.patched {
-        // Already patched: nothing to do (idempotent).
+    if st.patched && !st.outdated {
+        // Already patched with this add-on: nothing to do (idempotent).
         return Ok(());
     }
     if st.compat != "tested" && !force {
@@ -157,6 +174,11 @@ pub fn patch(install: &Install, list: &CompatList, force: bool) -> Result<(), Er
     }
     if !st.writable {
         return Err(Error::NotWritable(st.dir));
+    }
+    if st.patched {
+        // An older add-on is installed: take it out, which restores
+        // FileZilla's own files, then install this one as on a clean copy.
+        unpatch(install)?;
     }
 
     let dir = &install.dir;

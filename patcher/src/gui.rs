@@ -222,23 +222,26 @@ impl PatcherWindow {
         let mut bar = div().flex().gap_3();
 
         if let Ok(st) = &self.status {
-            bar = if st.patched {
-                bar.child(button("unpatch", "Remove dark mode", false).on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| this.start(Action::Unpatch, cx)),
-                ))
-            } else {
-                let tested = st.compat == "tested";
-                let label = if tested {
-                    "Install dark mode"
-                } else {
-                    "Install anyway (untested)"
+            let tested = st.compat == "tested";
+            // Install when not patched; update when an older add-on is in place.
+            if !st.patched || st.outdated {
+                let label = match (st.patched, tested) {
+                    (false, true) => "Install dark mode",
+                    (false, false) => "Install anyway (untested)",
+                    (true, true) => "Update dark mode",
+                    (true, false) => "Update anyway (untested)",
                 };
-                bar.child(button("patch", label, tested).on_click(cx.listener(
+                bar = bar.child(button("patch", label, tested).on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         this.start(Action::Patch { force: !tested }, cx)
                     },
-                )))
-            };
+                )));
+            }
+            if st.patched {
+                bar = bar.child(button("unpatch", "Remove dark mode", false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.start(Action::Unpatch, cx)),
+                ));
+            }
         }
         bar = bar.child(
             button("browse", "Browse…", false)
@@ -276,7 +279,9 @@ impl Render for PatcherWindow {
                     .child(row("Version", version))
                     .child(row(
                         "Dark mode patch",
-                        if st.patched {
+                        if st.outdated {
+                            "installed (an update is available)"
+                        } else if st.patched {
                             "installed"
                         } else {
                             "not installed"
