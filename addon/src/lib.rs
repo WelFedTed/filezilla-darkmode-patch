@@ -19,6 +19,7 @@
 //! opened later, such as dialogs and the Settings window. It only calls
 //! documented Windows theming APIs on the host process's own windows.
 
+mod chrome;
 mod shim;
 mod syscolor;
 mod theme;

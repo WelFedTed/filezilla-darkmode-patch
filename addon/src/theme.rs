@@ -88,6 +88,7 @@ fn theme_tree(hwnd: HWND, seen: &mut Seen) {
     if seen.insert(hwnd.0 as isize) {
         dark_titlebar(hwnd);
         theme_one(hwnd);
+        crate::chrome::apply(hwnd);
     }
     unsafe {
         let _ = EnumChildWindows(
@@ -102,6 +103,7 @@ unsafe extern "system" fn enum_child_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let seen = &mut *(lparam.0 as *mut Seen);
     if seen.insert(hwnd.0 as isize) {
         theme_one(hwnd);
+        crate::chrome::apply(hwnd);
     }
     TRUE
 }
