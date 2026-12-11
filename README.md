@@ -111,6 +111,10 @@ run the tests, build the release exe and smoke-test it:
 
 The result is `dist\filezilla-darkmode-patcher.exe` plus a `.sha256` checksum file.
 
+The exe's icon is `patcher/resources/app.ico`, drawn by `scripts/make-icon.ps1`
+(re-run it only to change the design). Its version details (Properties >
+Details) are generated from `Cargo.toml` at build time.
+
 To publish a release, bump `version` in `Cargo.toml`, commit and push, then:
 
 ```powershell
