@@ -20,6 +20,7 @@
 //! documented Windows theming APIs on the host process's own windows.
 
 mod chrome;
+mod edges;
 mod shim;
 mod syscolor;
 mod theme;

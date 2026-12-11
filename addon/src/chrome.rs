@@ -28,17 +28,23 @@ use std::sync::{Mutex, OnceLock};
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DrawTextW, FillRect, GetObjectW, RedrawWindow, SetBkColor, SetBkMode,
-    SetTextColor, BS_SOLID, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HGDIOBJ, LOGBRUSH,
-    RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, TRANSPARENT,
+    BeginPaint, CreateSolidBrush, DrawTextW, EndPaint, ExcludeClipRect, FillRect, FrameRect,
+    GetDeviceCaps, GetObjectW, GetWindowDC, InvalidateRect, RedrawWindow, ReleaseDC, SelectObject,
+    SetBkColor, SetBkMode, SetTextColor, BS_SOLID, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
+    DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HGDIOBJ, LOGBRUSH, LOGPIXELSX,
+    PAINTSTRUCT, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, TRANSPARENT,
 };
-use windows::Win32::UI::Controls::SetWindowTheme;
+use windows::Win32::UI::Controls::{SetWindowTheme, DRAWITEMSTRUCT, ODA_DRAWENTIRE};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, DrawMenuBar, GetClassNameW, GetMenu, GetMenuBarInfo,
-    GetMenuItemInfoW, GetWindowLongPtrW, GetWindowRect, SendMessageW, SetClassLongPtrW,
-    SetWindowLongPtrW, GCLP_HBRBACKGROUND, GWLP_WNDPROC, GWL_STYLE, MENUBARINFO, MENUITEMINFOW,
-    MIIM_STRING, OBJECT_IDENTIFIER, WM_CTLCOLORBTN, WM_CTLCOLORDLG, WM_CTLCOLOREDIT,
-    WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_NCDESTROY, WS_CHILD,
+    CallWindowProcW, DefWindowProcW, DrawMenuBar, GetClassNameW, GetClientRect, GetDlgCtrlID,
+    GetMenu, GetMenuBarInfo, GetMenuItemInfoW, GetParent, GetSystemMetrics, GetWindowLongPtrW,
+    GetWindowRect, SendMessageW, SetClassLongPtrW, SetWindowLongPtrW, GCLP_HBRBACKGROUND,
+    GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, MENUBARINFO, MENUITEMINFOW, MIIM_STRING,
+    OBJECT_IDENTIFIER, SM_CXBORDER, SM_CXEDGE, WM_CTLCOLORBTN, WM_CTLCOLORDLG, WM_CTLCOLOREDIT,
+    WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT, WM_KILLFOCUS,
+    WM_NCDESTROY, WM_NCPAINT, WM_PAINT, WM_PRINTCLIENT, WM_SETFOCUS, WM_SIZE, WS_BORDER,
+    WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE,
 };
 
 // Palette (COLORREF is 0x00BBGGRR).
@@ -49,6 +55,20 @@ const PANEL: COLORREF = rgb(0x2b, 0x2b, 0x2b);
 /// Text boxes, lists and the message log: matches the hooked COLOR_WINDOW.
 const FIELD: COLORREF = rgb(0x1e, 0x1e, 0x1e);
 const TEXT: COLORREF = rgb(0xe0, 0xe0, 0xe0);
+/// Control borders, status-bar separators and tree lines: visible but quiet.
+const BORDER: COLORREF = rgb(0x48, 0x48, 0x48);
+/// The border of the text box that has the keyboard focus.
+const BORDER_FOCUS: COLORREF = rgb(0x70, 0x70, 0x70);
+
+// Status-bar messages (commctrl.h).
+const SB_GETTEXTW: u32 = 0x040D;
+const SB_GETTEXTLENGTHW: u32 = 0x040C;
+const SB_SETTEXTW: u32 = 0x040B;
+const SB_SETPARTS: u32 = 0x0404;
+const SB_GETPARTS: u32 = 0x0406;
+const SB_GETRECT: u32 = 0x040A;
+const SBT_OWNERDRAW: u32 = 0x1000;
+const TVM_SETLINECOLOR: u32 = 0x1128;
 
 // Rich-edit messages and CHARFORMAT2W layout (richedit.h).
 const EM_SETBKGNDCOLOR: u32 = 0x0443;
@@ -97,14 +117,28 @@ fn done_classes() -> &'static Mutex<HashSet<String>> {
     C.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// Rich-edit controls we keep dark, keyed by handle.
-fn rich_edits() -> &'static Mutex<HashSet<isize>> {
-    static R: OnceLock<Mutex<HashSet<isize>>> = OnceLock::new();
-    R.get_or_init(|| Mutex::new(HashSet::new()))
+/// Windows that need special handling in [`subclass_proc`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// The message log: forced dark background, readable text colours.
+    RichEdit,
+    /// Painted entirely by us (dark fill, separators, light text).
+    StatusBar,
+    /// A text box: its border brightens while it has the focus.
+    Edit,
+}
+
+fn kinds() -> &'static Mutex<HashMap<isize, Kind>> {
+    static K: OnceLock<Mutex<HashMap<isize, Kind>>> = OnceLock::new();
+    K.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn kind(hwnd: HWND) -> Option<Kind> {
+    kinds().lock().unwrap().get(&(hwnd.0 as isize)).copied()
 }
 
 fn is_rich_edit(hwnd: HWND) -> bool {
-    rich_edits().lock().unwrap().contains(&(hwnd.0 as isize))
+    kind(hwnd) == Some(Kind::RichEdit)
 }
 
 type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
@@ -135,11 +169,28 @@ pub fn apply(hwnd: HWND) {
 
         let lower = class.to_ascii_lowercase();
         match lower.as_str() {
-            // Themed light; without a visual style they fall back to the system
+            // Themed light; without a visual style it falls back to the system
             // button-face colour, which our GetSysColor hook returns dark.
-            "toolbarwindow32" | "msctls_statusbar32" => {
+            "toolbarwindow32" => {
                 let _ = SetWindowTheme(hwnd, w!(""), w!(""));
                 repaint(hwnd);
+            }
+            // Status bars are painted entirely by us (see paint_status_bar):
+            // their field frames come from inside user32 either way.
+            "msctls_statusbar32" => {
+                kinds()
+                    .lock()
+                    .unwrap()
+                    .insert(hwnd.0 as isize, Kind::StatusBar);
+            }
+            // Tree connector lines in the border grey.
+            "systreeview32" => {
+                let _ = SendMessageW(
+                    hwnd,
+                    TVM_SETLINECOLOR,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(BORDER.0 as isize)),
+                );
             }
             // List column headers: the dark "items view" theme Explorer uses.
             "sysheader32" => {
@@ -150,6 +201,9 @@ pub fn apply(hwnd: HWND) {
             // background comes from WM_CTLCOLOREDIT, handled in subclass_proc.
             "edit" | "combobox" => {
                 let _ = SetWindowTheme(hwnd, w!("DarkMode_CFD"), PCWSTR::null());
+                if lower == "edit" {
+                    kinds().lock().unwrap().insert(hwnd.0 as isize, Kind::Edit);
+                }
                 repaint(hwnd);
             }
             _ => {}
@@ -157,8 +211,17 @@ pub fn apply(hwnd: HWND) {
 
         subclass(hwnd);
 
+        // Repaint now so the border paint-over (WM_NCPAINT) and status-bar
+        // painting take effect on windows that were already on screen.
+        if is_child(hwnd) && (border_width(hwnd) > 0 || kind(hwnd) == Some(Kind::StatusBar)) {
+            repaint(hwnd);
+        }
+
         if lower.starts_with("richedit") {
-            rich_edits().lock().unwrap().insert(hwnd.0 as isize);
+            kinds()
+                .lock()
+                .unwrap()
+                .insert(hwnd.0 as isize, Kind::RichEdit);
             // Now that it is subclassed, these pass through our overrides too.
             let _ = SendMessageW(
                 hwnd,
@@ -256,6 +319,38 @@ unsafe extern "system" fn subclass_proc(
             darken_char_format(&mut cf[..size]);
             return call_orig(hwnd, msg, wparam, LPARAM(cf.as_mut_ptr() as isize));
         }
+        // Borders (client edge, static edge, WS_BORDER) are drawn in the
+        // non-client area with light colours, by user32 or by wxWidgets through
+        // the theme. Let them draw, then paint the border ring over, dark.
+        WM_NCPAINT if is_child(hwnd) => {
+            let result = call_orig(hwnd, msg, wparam, lparam);
+            paint_border(hwnd);
+            return result;
+        }
+        // A text box's border brightens with the focus: redraw it on change.
+        WM_SETFOCUS | WM_KILLFOCUS if kind(hwnd) == Some(Kind::Edit) => {
+            let result = call_orig(hwnd, msg, wparam, lparam);
+            let _ = RedrawWindow(Some(hwnd), None, None, RDW_FRAME | RDW_INVALIDATE);
+            return result;
+        }
+        // Status bars: painted entirely by us.
+        WM_ERASEBKGND if kind(hwnd) == Some(Kind::StatusBar) => return LRESULT(1),
+        WM_PAINT if kind(hwnd) == Some(Kind::StatusBar) => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            paint_status_bar(hwnd, hdc);
+            let _ = EndPaint(hwnd, &ps);
+            return LRESULT(0);
+        }
+        WM_PRINTCLIENT if kind(hwnd) == Some(Kind::StatusBar) => {
+            paint_status_bar(hwnd, HDC(wparam.0 as *mut c_void));
+            return LRESULT(0);
+        }
+        SB_SETTEXTW | SB_SETPARTS | WM_SIZE if kind(hwnd) == Some(Kind::StatusBar) => {
+            let result = call_orig(hwnd, msg, wparam, lparam);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            return result;
+        }
         WM_UAHDRAWMENU if !is_child(hwnd) => {
             draw_menu_bar(hwnd, lparam);
             return LRESULT(1);
@@ -265,16 +360,182 @@ unsafe extern "system" fn subclass_proc(
             return LRESULT(1);
         }
         WM_NCDESTROY => {
-            // Restore the original proc and forget this window.
-            rich_edits().lock().unwrap().remove(&(hwnd.0 as isize));
-            if let Some(p) = orig_procs().lock().unwrap().remove(&(hwnd.0 as isize)) {
+            // Forget this window, put its original procedure back, and let that
+            // procedure see this last message (controls free their data here).
+            kinds().lock().unwrap().remove(&(hwnd.0 as isize));
+            let orig = orig_procs().lock().unwrap().remove(&(hwnd.0 as isize));
+            if let Some(p) = orig {
                 SetWindowLongPtrW(hwnd, GWLP_WNDPROC, p);
+                let f: WndProc = std::mem::transmute(p);
+                return CallWindowProcW(Some(f), hwnd, msg, wparam, lparam);
             }
-            return call_orig(hwnd, msg, wparam, lparam);
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
         _ => {}
     }
     call_orig(hwnd, msg, wparam, lparam)
+}
+
+/// Width of a child window's border in the non-client area, 0 if it has none.
+fn border_width(hwnd: HWND) -> i32 {
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        // A caption is a dialog frame, not a plain border: leave those alone.
+        if style & WS_CAPTION.0 == WS_CAPTION.0 {
+            return 0;
+        }
+        let mut w = 0;
+        if ex & WS_EX_CLIENTEDGE.0 != 0 {
+            w += GetSystemMetrics(SM_CXEDGE);
+        }
+        if ex & WS_EX_STATICEDGE.0 != 0 {
+            w += GetSystemMetrics(SM_CXBORDER);
+        }
+        if style & WS_BORDER.0 != 0 {
+            w += GetSystemMetrics(SM_CXBORDER);
+        }
+        w
+    }
+}
+
+/// Paint a child window's border ring dark with a quiet 1px outline (brighter
+/// on the focused text box), leaving the client area and scroll bars alone.
+unsafe fn paint_border(hwnd: HWND) {
+    let width = border_width(hwnd);
+    if width == 0 {
+        return;
+    }
+    let mut wr = RECT::default();
+    if GetWindowRect(hwnd, &mut wr).is_err() {
+        return;
+    }
+    let hdc = GetWindowDC(Some(hwnd));
+    if hdc.is_invalid() {
+        return;
+    }
+    let outer = RECT {
+        left: 0,
+        top: 0,
+        right: wr.right - wr.left,
+        bottom: wr.bottom - wr.top,
+    };
+    let _ = ExcludeClipRect(hdc, width, width, outer.right - width, outer.bottom - width);
+    FillRect(hdc, &outer, brush(FIELD));
+    let line = if kind(hwnd) == Some(Kind::Edit) && GetFocus() == hwnd {
+        BORDER_FOCUS
+    } else {
+        BORDER
+    };
+    FrameRect(hdc, &outer, brush(line));
+    ReleaseDC(Some(hwnd), hdc);
+}
+
+/// Paint a whole status bar: dark fill, a top line, a separator between
+/// fields, and each field's text (light, aligned as the field asks).
+unsafe fn paint_status_bar(hwnd: HWND, hdc: HDC) {
+    let mut rc = RECT::default();
+    if GetClientRect(hwnd, &mut rc).is_err() {
+        return;
+    }
+    FillRect(hdc, &rc, brush(PANEL));
+    FillRect(
+        hdc,
+        &RECT {
+            bottom: rc.top + 1,
+            ..rc
+        },
+        brush(BORDER),
+    );
+
+    let font = SendMessageW(hwnd, WM_GETFONT, Some(WPARAM(0)), Some(LPARAM(0)));
+    let old_font = (font.0 != 0).then(|| SelectObject(hdc, HGDIOBJ(font.0 as *mut c_void)));
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, TEXT);
+    let scale = |px: i32| px * GetDeviceCaps(Some(hdc), LOGPIXELSX).max(96) / 96;
+
+    let parts = SendMessageW(hwnd, SB_GETPARTS, Some(WPARAM(0)), Some(LPARAM(0))).0;
+    let parts = parts.clamp(0, 256) as usize;
+    for i in 0..parts {
+        let mut pr = RECT::default();
+        let _ = SendMessageW(
+            hwnd,
+            SB_GETRECT,
+            Some(WPARAM(i)),
+            Some(LPARAM(&mut pr as *mut RECT as isize)),
+        );
+        let info = SendMessageW(hwnd, SB_GETTEXTLENGTHW, Some(WPARAM(i)), Some(LPARAM(0))).0 as u32;
+        let (len, flags) = ((info & 0xffff) as usize, info >> 16);
+
+        if flags & SBT_OWNERDRAW != 0 {
+            // The owner draws this field, as it would for the control itself.
+            let data = SendMessageW(hwnd, SB_GETTEXTW, Some(WPARAM(i)), Some(LPARAM(0))).0;
+            let id = GetDlgCtrlID(hwnd);
+            let dis = DRAWITEMSTRUCT {
+                CtlID: id as u32,
+                itemID: i as u32,
+                itemAction: ODA_DRAWENTIRE,
+                hwndItem: hwnd,
+                hDC: hdc,
+                rcItem: pr,
+                itemData: data as usize,
+                ..Default::default()
+            };
+            if let Ok(parent) = GetParent(hwnd) {
+                let _ = SendMessageW(
+                    parent,
+                    WM_DRAWITEM,
+                    Some(WPARAM(id as usize)),
+                    Some(LPARAM(&dis as *const DRAWITEMSTRUCT as isize)),
+                );
+            }
+        } else if len > 0 {
+            let mut buf = vec![0u16; len + 1];
+            let _ = SendMessageW(
+                hwnd,
+                SB_GETTEXTW,
+                Some(WPARAM(i)),
+                Some(LPARAM(buf.as_mut_ptr() as isize)),
+            );
+            buf.truncate(len);
+            // A leading tab centres the text, two right-align it.
+            let mut align = DT_LEFT;
+            let mut text: &[u16] = &buf;
+            if text.first() == Some(&9) {
+                text = &text[1..];
+                align = DT_CENTER;
+                if text.first() == Some(&9) {
+                    text = &text[1..];
+                    align = DT_RIGHT;
+                }
+            }
+            let mut text = text.to_vec();
+            let mut tr = RECT {
+                left: pr.left + scale(4),
+                right: pr.right - scale(4),
+                ..pr
+            };
+            DrawTextW(
+                hdc,
+                &mut text,
+                &mut tr,
+                align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
+        }
+
+        if i + 1 < parts {
+            let sep = RECT {
+                left: pr.right - 1,
+                right: pr.right,
+                top: pr.top + scale(3),
+                bottom: pr.bottom - scale(3),
+            };
+            FillRect(hdc, &sep, brush(BORDER));
+        }
+    }
+    if let Some(old) = old_font {
+        SelectObject(hdc, old);
+    }
 }
 
 unsafe fn repaint(hwnd: HWND) {

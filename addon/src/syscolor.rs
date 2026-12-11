@@ -13,8 +13,11 @@
 //! indices wx paints with and pass everything else straight through to the real
 //! functions. [`refresh_windows`] then makes the windows repaint.
 //!
+//! The same walk also points `DrawEdge` imports at the dark version in
+//! [`crate::edges`], for the classic 3D edges user32 colours internally.
+//!
 //! This only ever rewrites import-table slots in the process this DLL is loaded
-//! into, and only for two colour-lookup calls; it changes nothing on disk and
+//! into, and only for these three drawing calls; it changes nothing on disk and
 //! nothing in any other process.
 
 use std::collections::HashMap;
@@ -97,6 +100,12 @@ unsafe extern "system" fn hook_get_sys_color(index: i32) -> u32 {
     real(index)
 }
 
+/// The brush for a system-colour index as the hooked process sees it: dark for
+/// the overridden indices, the real system brush otherwise.
+pub(crate) unsafe fn dark_brush(index: i32) -> HBRUSH {
+    hook_get_sys_color_brush(index)
+}
+
 unsafe extern "system" fn hook_get_sys_color_brush(index: i32) -> HBRUSH {
     if let Some(c) = dark_color(index) {
         if let Ok(mut cache) = brush_cache().lock() {
@@ -127,6 +136,8 @@ unsafe fn resolve_reals() -> bool {
     };
     REAL_GET_SYS_COLOR.store(gsc as usize, Ordering::Relaxed);
     REAL_GET_SYS_COLOR_BRUSH.store(gscb as usize, Ordering::Relaxed);
+    // DrawEdge is optional: without it, edges simply stay as they are.
+    let _ = crate::edges::resolve_real();
     true
 }
 
@@ -160,7 +171,7 @@ unsafe fn write_slot(slot: *mut usize, value: usize) {
     }
 }
 
-/// Patch GetSysColor / GetSysColorBrush imports in one loaded module.
+/// Patch GetSysColor / GetSysColorBrush / DrawEdge imports in one loaded module.
 unsafe fn patch_module(base: *const u8) {
     if read::<u16>(base) != IMAGE_DOS_SIGNATURE {
         return;
@@ -174,6 +185,7 @@ unsafe fn patch_module(base: *const u8) {
 
     let gsc = hook_get_sys_color as GetSysColorFn as usize;
     let gscb = hook_get_sys_color_brush as GetSysColorBrushFn as usize;
+    let edge = crate::edges::hook_draw_edge as crate::edges::DrawEdgeFn as usize;
 
     let mut desc = base.offset(import_rva);
     loop {
@@ -201,6 +213,7 @@ unsafe fn patch_module(base: *const u8) {
                     let repl = match name {
                         "GetSysColor" => Some(gsc),
                         "GetSysColorBrush" => Some(gscb),
+                        "DrawEdge" => Some(edge),
                         _ => None,
                     };
                     if let Some(repl) = repl {
