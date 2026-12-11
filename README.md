@@ -115,7 +115,9 @@ The exe's icon is `patcher/resources/app.ico`, drawn by `scripts/make-icon.ps1`
 (re-run it only to change the design). Its version details (Properties >
 Details) are generated from `Cargo.toml` at build time.
 
-To publish a release, bump `version` in `Cargo.toml`, commit and push, then:
+To publish a release, bump `version` in `Cargo.toml`, rename the `## Unreleased`
+heading in [`CHANGELOG.md`](CHANGELOG.md) to `## <version> — <date>`, commit and
+push, then:
 
 ```powershell
 ./scripts/release.ps1 -DryRun
@@ -126,8 +128,10 @@ To publish a release, bump `version` in `Cargo.toml`, commit and push, then:
 ```
 
 The release script refuses to run unless `main` is clean and in sync with
-GitHub and the version's tag is new. It then builds, tags the commit and
-creates the GitHub release with [`gh`](https://cli.github.com/).
+GitHub, the version's tag is new, and the changelog has notes for it. It then
+builds, tags the commit and creates the GitHub release with
+[`gh`](https://cli.github.com/), using that changelog section as the release
+notes.
 `-DryRun` does every check and the build but publishes nothing.
 
 The patcher is built with [GPUI](https://www.gpui.rs/), the GPU-accelerated UI

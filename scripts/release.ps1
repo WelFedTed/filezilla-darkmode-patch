@@ -8,10 +8,13 @@
     v<version>. Steps:
       1. checks the working tree is clean, on main, and in sync with origin;
       2. checks the tag does not already exist locally or on GitHub;
-      3. runs scripts/build.ps1 (format check, tests, release build, smoke test);
-      4. tags the commit, pushes the tag, and creates the GitHub release with
-         dist\filezilla-darkmode-patcher.exe and its .sha256 file.
-    Bump the version in Cargo.toml and commit it before running this.
+      3. takes the release notes from the version's section of CHANGELOG.md
+         (see release-notes.ps1), refusing to go on if there is none;
+      4. runs scripts/build.ps1 (format check, tests, release build, smoke test);
+      5. tags the commit, pushes the tag, and creates the GitHub release with
+         those notes, dist\filezilla-darkmode-patcher.exe and its .sha256 file.
+    Before running this: bump the version in Cargo.toml, rename CHANGELOG.md's
+    "## Unreleased" heading to "## <version> — <date>", and commit both.
 
 .EXAMPLE
     ./scripts/release.ps1 -DryRun   # do every check and the build, publish nothing
@@ -55,7 +58,15 @@ try {
     if ($remoteTag) { throw "tag $tag already exists on GitHub; bump the version in Cargo.toml" }
     $global:LASTEXITCODE = 0
 
-    # 3. Build and test.
+    # 3. Release notes, from CHANGELOG.md. Checked before the slow build, and
+    #    written as UTF-8 so characters such as '…' reach GitHub intact.
+    $previous = git describe --tags --abbrev=0 HEAD 2>$null
+    $global:LASTEXITCODE = 0
+    $notesFile = Join-Path ([IO.Path]::GetTempPath()) "filezilla-darkmode-notes-$tag.md"
+    & (Join-Path $PSScriptRoot 'release-notes.ps1') -Version $version -PreviousTag $previous |
+        Set-Content -Path $notesFile -Encoding utf8NoBOM
+
+    # 4. Build and test.
     & (Join-Path $PSScriptRoot 'build.ps1')
 
     $assets = @('dist/filezilla-darkmode-patcher.exe', 'dist/filezilla-darkmode-patcher.exe.sha256')
@@ -64,15 +75,17 @@ try {
     if ($DryRun) {
         Write-Host "==> Dry run: would tag $local as $tag and publish:" -ForegroundColor Yellow
         $assets | ForEach-Object { Write-Host "    $_" }
+        Write-Host "==> with these notes:" -ForegroundColor Yellow
+        Get-Content $notesFile -Encoding utf8 | ForEach-Object { Write-Host "    $_" }
         return
     }
 
-    # 4. Tag and publish.
+    # 5. Tag and publish.
     git tag -a $tag -m "Release $tag"
     Assert-Ok 'git tag'
     git push origin $tag
     Assert-Ok 'git push tag'
-    gh release create $tag @assets --title "FileZilla Dark Mode Patcher $tag" --generate-notes
+    gh release create $tag @assets --title "FileZilla Dark Mode Patcher $tag" --notes-file $notesFile
     Assert-Ok 'gh release create'
     Write-Host "==> Published $tag" -ForegroundColor Green
 }
