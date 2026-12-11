@@ -60,18 +60,21 @@ unsafe extern "system" fn worker(_param: *mut c_void) -> u32 {
     theme::enable_app_dark_mode();
     syscolor::install();
     let mut seen = theme::Seen::new();
-    let mut refreshed = false;
+    let mut passes: u32 = 0;
 
     loop {
         // Catch modules (dialog DLLs) loaded since the last pass, then theme any
         // windows opened later; both skip work already done, so this is cheap.
         syscolor::install();
         theme::scan_windows(&mut seen);
-        if !refreshed {
-            // Repaint anything that was already on screen before the hooks went
-            // in (e.g. a splash window).
+        // Repaint over the first few seconds: the main window and its toolbars
+        // are built just after start-up, and some wx controls cache their
+        // background colour as they are created, so a one-shot repaint can miss
+        // them. Re-broadcasting a handful of times catches those, then stops so
+        // there is no ongoing flicker.
+        if passes < 8 {
             syscolor::refresh_windows();
-            refreshed = true;
+            passes += 1;
         }
         std::thread::sleep(std::time::Duration::from_millis(400));
     }
