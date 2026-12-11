@@ -808,6 +808,9 @@ dependencies = [
 [[package]]
 name = "fz-darkmode-addon"
 version = "0.1.0"
+dependencies = [
+ "windows",
+]
 
 [[package]]
 name = "fz-darkmode-patcher"
