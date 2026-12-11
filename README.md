@@ -20,10 +20,12 @@ existing FileZilla installation.
   locations), with a **Browse…** button for portable copies.
 - It **checks your FileZilla version** against a list of tested versions and
   **warns you clearly** if yours is untested (you can still choose to proceed).
-- It **adds a "Dark mode" item to FileZilla's View menu** (Off / On / Follow
-  Windows). Your choice is saved; switching may require a FileZilla restart.
-- **Patch** and **Unpatch** are both one click. Unpatching removes the add-on
-  and leaves FileZilla exactly as it was.
+- **Install dark mode** and **Remove dark mode** are both one click. While
+  installed, FileZilla always starts dark (menu bar, toolbar, panels, lists,
+  title bar). Removing it restores FileZilla's original files exactly.
+- It asks for **administrator rights only when needed**: the window runs
+  normally and shows the Windows prompt when you install into or remove from
+  `Program Files`.
 - The same `.exe` is also a **command-line tool** (see below), for scripting
   and deployment.
 - The patcher **updates itself** from GitHub releases.
@@ -50,11 +52,13 @@ FileZilla folder (for example a portable copy) instead of the detected install.
 `update` checks this project's GitHub releases; if a newer one exists it
 downloads the new `filezilla-darkmode-patcher.exe`, verifies it against the published
 `.sha256`, and replaces itself in place (the new version runs the next time you
-start it). Pass `--check` to only report whether an update is available. The
-window also shows a note when a newer release is out.
+start it). Pass `--check` to only report whether an update is available. When a
+newer release is out, the window offers an **Update patcher** button that does
+the same and restarts into the new version.
 
-Patching a FileZilla in `Program Files` needs an **administrator terminal**;
-`status` tells you whether you have write access.
+From the command line, patching a FileZilla in `Program Files` needs an
+**administrator terminal** (`status` tells you whether you have write access).
+The window doesn't: it asks through the Windows prompt instead.
 
 | Exit code | Meaning |
 |---|---|

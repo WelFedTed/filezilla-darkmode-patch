@@ -23,6 +23,7 @@ const ASSET: &str = "filezilla-darkmode-patcher.exe";
 const ASSET_SHA256: &str = "filezilla-darkmode-patcher.exe.sha256";
 
 /// A newer release than the one running.
+#[derive(Clone)]
 pub struct Available {
     pub version: String,
     pub current: String,

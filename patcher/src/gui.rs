@@ -1,32 +1,263 @@
-//! The patcher window. For now it shows the same status as `status`; the
-//! Patch / Unpatch buttons arrive with the add-on.
+//! The patcher window: shows the detected FileZilla and its patch state, with
+//! buttons to install or remove dark mode, pick another FileZilla folder
+//! (portable copies), and update the patcher.
+//!
+//! The window runs unelevated. A change to a folder it cannot write (FileZilla
+//! under Program Files) is handed to an elevated helper through the UAC prompt;
+//! see elevate.rs. Work runs off the UI thread so the window stays responsive.
 
-use crate::engine::{self, compat::CompatList, Status};
+use crate::elevate;
+use crate::engine::{self, compat::CompatList, Error, Status};
 use crate::update;
 use gpui::prelude::*;
 use gpui::{
-    div, px, rgb, size, App, Application, Bounds, SharedString, TitlebarOptions, Window,
-    WindowBounds, WindowOptions,
+    div, px, rgb, size, App, Application, Bounds, ClickEvent, Div, PathPromptOptions, SharedString,
+    Stateful, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+
+const GREEN: u32 = 0x4ec9b0;
+const RED: u32 = 0xff8080;
+const MUTED: u32 = 0x9a9a9a;
+
+#[derive(Clone, Copy)]
+enum Action {
+    Patch { force: bool },
+    Unpatch,
+}
 
 struct PatcherWindow {
     status: Result<Status, String>,
     update: Option<update::Available>,
+    /// What is running right now, shown instead of the buttons.
+    busy: Option<&'static str>,
+    /// The result of the last action: Ok(message) or Err(message).
+    message: Option<Result<String, String>>,
+}
+
+fn load_status(dir: Option<&Path>) -> Result<Status, String> {
+    engine::locate(dir)
+        .map(|install| engine::status(&install, &CompatList::embedded()))
+        .map_err(|e| e.to_string())
 }
 
 fn row(label: &'static str, value: impl Into<SharedString>) -> impl IntoElement {
     div()
         .flex()
         .gap_3()
-        .child(div().w(px(150.)).text_color(rgb(0x9a9a9a)).child(label))
+        .child(div().w(px(150.)).text_color(rgb(MUTED)).child(label))
         .child(div().child(value.into()))
 }
 
+fn button(id: &'static str, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
+    let (bg, hover) = if primary {
+        (0x0e639c, 0x1177bb)
+    } else {
+        (0x3a3a3a, 0x4a4a4a)
+    };
+    div()
+        .id(id)
+        .px_4()
+        .py_2()
+        .rounded(px(4.))
+        .cursor_pointer()
+        .bg(rgb(bg))
+        .hover(move |s| s.bg(rgb(hover)))
+        .child(label.into())
+}
+
+/// Install or remove dark mode in `dir`, asking for administrator rights only
+/// if the folder is not writable. Runs on a background thread.
+fn perform(action: Action, dir: &Path) -> Result<String, String> {
+    let install = engine::locate(Some(dir)).map_err(|e| e.to_string())?;
+    let list = CompatList::embedded();
+    let done = match action {
+        Action::Patch { .. } => "Dark mode installed. Start FileZilla to see it.",
+        Action::Unpatch => "Dark mode removed. FileZilla is back to its original files.",
+    };
+    let result = match action {
+        Action::Patch { force } => engine::patch(&install, &list, force),
+        Action::Unpatch => engine::unpatch(&install).map(|_| ()),
+    };
+    match result {
+        Ok(()) => Ok(done.to_string()),
+        Err(Error::NotWritable(_)) => perform_elevated(action, dir).map(|()| done.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn perform_elevated(action: Action, dir: &Path) -> Result<(), String> {
+    let path = elevate::path_arg(dir);
+    let mut args = match action {
+        Action::Patch { .. } => vec!["patch", "--path", path.as_str()],
+        Action::Unpatch => vec!["unpatch", "--path", path.as_str()],
+    };
+    if let Action::Patch { force: true } = action {
+        args.push("--force");
+    }
+    // Exit codes as documented by the CLI.
+    match elevate::run(&args)? {
+        0 => Ok(()),
+        3 => Err(Error::NotFound(Some(dir.to_path_buf())).to_string()),
+        5 => Err(Error::Running.to_string()),
+        6 => {
+            Err("Even with administrator rights the FileZilla folder could not be changed.".into())
+        }
+        7 => Err(Error::AddonUnavailable.to_string()),
+        code => Err(format!("The change failed (exit code {code}).")),
+    }
+}
+
+impl PatcherWindow {
+    fn start(&mut self, action: Action, cx: &mut Context<Self>) {
+        let Ok(st) = &self.status else { return };
+        if self.busy.is_some() {
+            return;
+        }
+        let dir: PathBuf = st.dir.clone();
+        self.busy = Some(match action {
+            Action::Patch { .. } => "Installing dark mode... (approve the Windows prompt if asked)",
+            Action::Unpatch => "Removing dark mode... (approve the Windows prompt if asked)",
+        });
+        self.message = None;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let bg_dir = dir.clone();
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { perform(action, &bg_dir) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = None;
+                this.message = Some(outcome);
+                this.status = load_status(Some(&dir));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn start_update(&mut self, cx: &mut Context<Self>) {
+        let Some(avail) = self.update.clone() else {
+            return;
+        };
+        if self.busy.is_some() {
+            return;
+        }
+        self.busy = Some("Downloading and verifying the update...");
+        self.message = None;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let version = avail.version.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { update::apply(&avail).map_err(|e| e.to_string()) })
+                .await;
+            match result {
+                Ok(()) => {
+                    // The new exe is in place; start it and close this one.
+                    let restarted = std::env::current_exe()
+                        .and_then(|exe| std::process::Command::new(exe).spawn())
+                        .is_ok();
+                    if restarted {
+                        let _ = cx.update(|cx| cx.quit());
+                    } else {
+                        let _ = this.update(cx, |this, cx| {
+                            this.busy = None;
+                            this.update = None;
+                            this.message = Some(Ok(format!(
+                                "Updated to {version}. Restart the patcher to use it."
+                            )));
+                            cx.notify();
+                        });
+                    }
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.busy = None;
+                        this.message = Some(Err(format!("Update failed: {e}")));
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Let the user pick a FileZilla folder (e.g. a portable copy) instead of
+    /// the detected install.
+    fn browse(&mut self, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose the FileZilla folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.status = load_status(Some(&dir));
+                this.message = None;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn actions(&self, cx: &mut Context<Self>) -> Div {
+        if let Some(text) = self.busy {
+            return div().text_color(rgb(MUTED)).child(text);
+        }
+        let mut bar = div().flex().gap_3();
+
+        if let Ok(st) = &self.status {
+            bar = if st.patched {
+                bar.child(button("unpatch", "Remove dark mode", false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.start(Action::Unpatch, cx)),
+                ))
+            } else {
+                let tested = st.compat == "tested";
+                let label = if tested {
+                    "Install dark mode"
+                } else {
+                    "Install anyway (untested)"
+                };
+                bar.child(button("patch", label, tested).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.start(Action::Patch { force: !tested }, cx)
+                    },
+                )))
+            };
+        }
+        bar = bar.child(
+            button("browse", "Browse…", false)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.browse(cx))),
+        );
+        if let Some(u) = &self.update {
+            bar = bar.child(
+                button("update", format!("Update patcher to {}", u.version), true)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.start_update(cx))),
+            );
+        }
+        bar
+    }
+}
+
 impl Render for PatcherWindow {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.status {
-            Err(msg) => div().text_color(rgb(0xff8080)).child(msg.clone()),
+            Err(msg) => div().text_color(rgb(RED)).child(msg.clone()),
             Ok(st) => {
                 let compat = match st.compat {
                     "tested" => "tested".to_string(),
@@ -53,10 +284,26 @@ impl Render for PatcherWindow {
                     ))
                     .child(row(
                         "FileZilla running",
-                        if st.running { "yes" } else { "no" },
+                        if st.running {
+                            "yes (close it before installing or removing)"
+                        } else {
+                            "no"
+                        },
                     ))
             }
         };
+        let notice = self.update.as_ref().map(|u| {
+            div().text_color(rgb(GREEN)).child(format!(
+                "A newer patcher is available: {} (you have {}).",
+                u.version, u.current
+            ))
+        });
+        let message = self.message.as_ref().map(|m| match m {
+            Ok(text) => div().text_color(rgb(GREEN)).child(text.clone()),
+            Err(text) => div().text_color(rgb(RED)).child(text.clone()),
+        });
+        let actions = self.actions(cx);
+
         div()
             .flex()
             .flex_col()
@@ -67,12 +314,9 @@ impl Render for PatcherWindow {
             .text_color(rgb(0xe0e0e0))
             .child(div().text_xl().child("FileZilla Dark Mode Patcher"))
             .child(body)
-            .children(self.update.as_ref().map(|u| {
-                div().text_color(rgb(0x4ec9b0)).child(format!(
-                    "Update available: {} (you have {}). Run  filezilla-darkmode-patcher update  to install it.",
-                    u.version, u.current
-                ))
-            }))
+            .children(notice)
+            .child(actions)
+            .children(message)
             .child(
                 div()
                     .text_sm()
@@ -83,17 +327,14 @@ impl Render for PatcherWindow {
 }
 
 pub fn run() {
-    let list = CompatList::embedded();
-    let status = engine::locate(None)
-        .map(|install| engine::status(&install, &list))
-        .map_err(|e| e.to_string());
-    // Quick, best-effort check so the window can note a newer release.
+    let status = load_status(None);
+    // Quick, best-effort check so the window can offer a newer release.
     let update = update::check_quiet();
 
     let platform = gpui_platform_windows::WindowsPlatform::new(false)
         .expect("failed to initialize the Windows platform");
     Application::with_platform(Rc::new(platform)).run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(640.), px(360.)), cx);
+        let bounds = Bounds::centered(None, size(px(640.), px(420.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -103,7 +344,14 @@ pub fn run() {
                 }),
                 ..Default::default()
             },
-            move |_, cx| cx.new(|_| PatcherWindow { status, update }),
+            move |_, cx| {
+                cx.new(|_| PatcherWindow {
+                    status,
+                    update,
+                    busy: None,
+                    message: None,
+                })
+            },
         )
         .detach_and_log_err(cx);
         cx.activate(true);
