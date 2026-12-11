@@ -88,12 +88,32 @@ warning and offers **Patch anyway** or **Cancel**.
 
 ## Building from source
 
-Requirements: a recent stable Rust toolchain (MSVC) and Visual Studio 2022
-build tools.
+Requirements: Windows, PowerShell 7, a recent stable Rust toolchain (MSVC) and
+Visual Studio 2022 build tools (for the Windows SDK resource compiler).
+
+Everything is built and tested locally; there is no CI. To check formatting,
+run the tests, build the release exe and smoke-test it:
 
 ```powershell
-cargo build --release
+./scripts/build.ps1
 ```
+
+The result is `dist\fz-darkmode-patcher.exe` plus a `.sha256` checksum file.
+
+To publish a release, bump `version` in `Cargo.toml`, commit and push, then:
+
+```powershell
+./scripts/release.ps1 -DryRun
+```
+
+```powershell
+./scripts/release.ps1
+```
+
+The release script refuses to run unless `main` is clean and in sync with
+GitHub and the version's tag is new. It then builds, tags the commit and
+creates the GitHub release with [`gh`](https://cli.github.com/).
+`-DryRun` does every check and the build but publishes nothing.
 
 The patcher is built with [GPUI](https://www.gpui.rs/), the GPU-accelerated UI
 framework from the Zed editor.
@@ -105,8 +125,7 @@ framework from the Zed editor.
   tells you to use an administrator terminal.
 - Because an unsigned executable that writes to `Program Files` and updates
   itself looks suspicious, SmartScreen and antivirus may warn on first run.
-  Releases are published from signed CI builds; see the release notes for the
-  checksum of each build.
+  Each release includes a `.sha256` file so you can check the download.
 
 ## License
 
