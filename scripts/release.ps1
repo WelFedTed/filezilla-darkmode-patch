@@ -10,7 +10,7 @@
       2. checks the tag does not already exist locally or on GitHub;
       3. runs scripts/build.ps1 (format check, tests, release build, smoke test);
       4. tags the commit, pushes the tag, and creates the GitHub release with
-         dist\fz-darkmode-patcher.exe and its .sha256 file.
+         dist\filezilla-darkmode-patcher.exe and its .sha256 file.
     Bump the version in Cargo.toml and commit it before running this.
 
 .EXAMPLE
@@ -58,7 +58,7 @@ try {
     # 3. Build and test.
     & (Join-Path $PSScriptRoot 'build.ps1')
 
-    $assets = @('dist/fz-darkmode-patcher.exe', 'dist/fz-darkmode-patcher.exe.sha256')
+    $assets = @('dist/filezilla-darkmode-patcher.exe', 'dist/filezilla-darkmode-patcher.exe.sha256')
     foreach ($a in $assets) { if (-not (Test-Path $a)) { throw "missing build output $a" } }
 
     if ($DryRun) {
@@ -72,7 +72,7 @@ try {
     Assert-Ok 'git tag'
     git push origin $tag
     Assert-Ok 'git push tag'
-    gh release create $tag @assets --title $tag --generate-notes
+    gh release create $tag @assets --title "FileZilla Dark Mode Patcher $tag" --generate-notes
     Assert-Ok 'gh release create'
     Write-Host "==> Published $tag" -ForegroundColor Green
 }

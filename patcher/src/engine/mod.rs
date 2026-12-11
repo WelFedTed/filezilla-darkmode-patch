@@ -186,11 +186,11 @@ pub fn patch(install: &Install, list: &CompatList, force: bool) -> Result<(), Er
 
     // Each step records how to undo it, so a mid-way failure leaves FileZilla
     // exactly as it was rather than with a broken zlib.
-    std::fs::rename(&proxy, &backup)?; // original zlib1.dll -> zlib1_fzdark.dll
+    std::fs::rename(&proxy, &backup)?; // original zlib1.dll -> zlib1_filezilla_darkmode.dll
     let undo_rename = || {
         let _ = std::fs::rename(&backup, &proxy);
     };
-    if let Err(e) = std::fs::write(&code, embedded::FZ_DARKMODE_DLL) {
+    if let Err(e) = std::fs::write(&code, embedded::FILEZILLA_DARKMODE_DLL) {
         undo_rename();
         return Err(e.into());
     }
@@ -242,7 +242,7 @@ pub fn unpatch(install: &Install) -> Result<Option<Vec<String>>, Error> {
             Err(e) => return Err(e.into()),
         }
     }
-    // ...then restore each renamed-aside original (zlib1_fzdark.dll -> zlib1.dll).
+    // ...then restore each renamed-aside original (zlib1_filezilla_darkmode.dll -> zlib1.dll).
     for b in &rec.backups {
         if !receipt::is_safe_entry(&b.original) || !receipt::is_safe_entry(&b.saved_as) {
             continue;
@@ -260,7 +260,10 @@ pub fn unpatch(install: &Install) -> Result<Option<Vec<String>>, Error> {
 /// Whether we can create files in `dir` (checked by actually trying, which
 /// also covers portable installs outside Program Files).
 fn is_writable(dir: &Path) -> bool {
-    let probe = dir.join(format!(".fz-darkmode-write-test-{}", std::process::id()));
+    let probe = dir.join(format!(
+        ".filezilla-darkmode-write-test-{}",
+        std::process::id()
+    ));
     match std::fs::File::create(&probe) {
         Ok(_) => {
             let _ = std::fs::remove_file(&probe);

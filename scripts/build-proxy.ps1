@@ -6,9 +6,9 @@
 .DESCRIPTION
     FileZilla has no plugin interface, so the add-on is loaded by replacing
     FileZilla's bundled zlib1.dll with a proxy. The proxy forwards every zlib
-    export to the renamed original (zlib1_fzdark.dll), except crc32 and adler32,
-    which it routes through fz_darkmode.dll — resolving one of those at start-up
-    pulls fz_darkmode.dll into the process, which starts the theming, and the
+    export to the renamed original (zlib1_filezilla_darkmode.dll), except crc32 and adler32,
+    which it routes through filezilla_darkmode.dll — resolving one of those at start-up
+    pulls filezilla_darkmode.dll into the process, which starts the theming, and the
     wrappers there hand the call on to the real zlib (see addon/src/shim.rs).
 
     The proxy is a pure forwarder DLL (no code of its own), built directly with
@@ -47,7 +47,7 @@ $def = Join-Path $OutDir 'zlib1.def'
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $lines = @('EXPORTS')
 foreach ($n in $names) {
-    $target = if ($throughAddon -contains $n) { "fz_darkmode.$n" } else { "zlib1_fzdark.$n" }
+    $target = if ($throughAddon -contains $n) { "filezilla_darkmode.$n" } else { "zlib1_filezilla_darkmode.$n" }
     $lines += "    $n=$target"
 }
 Set-Content $def ($lines -join "`n") -Encoding ascii

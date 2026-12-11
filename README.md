@@ -34,13 +34,13 @@ Double-clicking the `.exe` opens the patcher window. Run it from a terminal
 with a command to use it as a CLI instead:
 
 ```text
-fz-darkmode-patcher                     open the patcher window
-fz-darkmode-patcher status [--json]     show the detected FileZilla and patch state
-fz-darkmode-patcher patch [--force]     install the dark mode add-on
-fz-darkmode-patcher unpatch             remove it
-fz-darkmode-patcher update [--check]    update the patcher to the latest release
-fz-darkmode-patcher gui                 open the patcher window
-fz-darkmode-patcher --help
+filezilla-darkmode-patcher                     open the patcher window
+filezilla-darkmode-patcher status [--json]     show the detected FileZilla and patch state
+filezilla-darkmode-patcher patch [--force]     install the dark mode add-on
+filezilla-darkmode-patcher unpatch             remove it
+filezilla-darkmode-patcher update [--check]    update the patcher to the latest release
+filezilla-darkmode-patcher gui                 open the patcher window
+filezilla-darkmode-patcher --help
 ```
 
 `status`, `patch` and `unpatch` accept `--path <folder>` to use a specific
@@ -48,7 +48,7 @@ FileZilla folder (for example a portable copy) instead of the detected install.
 `patch` refuses an untested FileZilla version unless you pass `--force`.
 
 `update` checks this project's GitHub releases; if a newer one exists it
-downloads the new `fz-darkmode-patcher.exe`, verifies it against the published
+downloads the new `filezilla-darkmode-patcher.exe`, verifies it against the published
 `.sha256`, and replaces itself in place (the new version runs the next time you
 start it). Pass `--check` to only report whether an update is available. The
 window also shows a note when a newer release is out.
@@ -105,7 +105,7 @@ run the tests, build the release exe and smoke-test it:
 ./scripts/build.ps1
 ```
 
-The result is `dist\fz-darkmode-patcher.exe` plus a `.sha256` checksum file.
+The result is `dist\filezilla-darkmode-patcher.exe` plus a `.sha256` checksum file.
 
 To publish a release, bump `version` in `Cargo.toml`, commit and push, then:
 

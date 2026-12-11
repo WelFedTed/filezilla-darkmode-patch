@@ -4,7 +4,7 @@
 //!
 //! FileZilla has no plugin interface, so the patcher installs a small
 //! `zlib1.dll` proxy next to FileZilla (the original is renamed to
-//! `zlib1_fzdark.dll`). That proxy forwards most zlib calls straight to the
+//! `zlib1_filezilla_darkmode.dll`). That proxy forwards most zlib calls straight to the
 //! renamed original, but routes the checksum entry points (`crc32`, `adler32`)
 //! through this DLL. Resolving one of those at start-up makes the loader load
 //! this DLL — running [`DllMain`], which starts the theming — and our [`shim`]

@@ -3,9 +3,9 @@
 //!
 //! Routing a symbol here is what makes FileZilla load this DLL at start-up: the
 //! loader, resolving FileZilla's import of e.g. `crc32`, follows the proxy's
-//! forwarder to `fz_darkmode.crc32`, loads this DLL (running [`crate::DllMain`],
+//! forwarder to `filezilla_darkmode.crc32`, loads this DLL (running [`crate::DllMain`],
 //! which starts the theming), and binds to the wrapper below. The wrapper then
-//! calls the real zlib (`zlib1_fzdark.dll`, the renamed original) so FileZilla's
+//! calls the real zlib (`zlib1_filezilla_darkmode.dll`, the renamed original) so FileZilla's
 //! behaviour is unchanged.
 //!
 //! These are the two checksum entry points every zlib user calls, so one of
@@ -24,7 +24,7 @@ type ChecksumFn = unsafe extern "C" fn(u32, *const u8, u32) -> u32;
 fn real_zlib() -> HMODULE {
     static HANDLE: OnceLock<usize> = OnceLock::new();
     let v = *HANDLE.get_or_init(|| unsafe {
-        LoadLibraryW(w!("zlib1_fzdark.dll"))
+        LoadLibraryW(w!("zlib1_filezilla_darkmode.dll"))
             .map(|h| h.0 as usize)
             .unwrap_or(0)
     });

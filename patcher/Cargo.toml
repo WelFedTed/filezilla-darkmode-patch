@@ -1,5 +1,5 @@
 [package]
-name = "fz-darkmode-patcher"
+name = "filezilla-darkmode-patcher"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,7 +7,7 @@ repository.workspace = true
 build = "build.rs"
 
 [[bin]]
-name = "fz-darkmode-patcher"
+name = "filezilla-darkmode-patcher"
 path = "src/main.rs"
 
 [dependencies]

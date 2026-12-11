@@ -1,6 +1,6 @@
 # Export names of FileZilla's bundled zlib1.dll.
-# The proxy forwards each to the renamed original (zlib1_fzdark.dll), except
-# crc32/adler32 which it routes through fz_darkmode.dll so the add-on loads.
+# The proxy forwards each to the renamed original (zlib1_filezilla_darkmode.dll), except
+# crc32/adler32 which it routes through filezilla_darkmode.dll so the add-on loads.
 adler32
 adler32_combine
 adler32_combine64

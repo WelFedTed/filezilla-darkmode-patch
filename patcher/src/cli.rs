@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(
-    name = "fz-darkmode-patcher",
+    name = "filezilla-darkmode-patcher",
     version,
     about = "Adds a dark mode option to the FileZilla FTP client.",
     long_about = "Adds a dark mode option to the FileZilla FTP client.\n\n\
@@ -157,7 +157,7 @@ fn update(check_only: bool) -> Result<(), Error> {
             println!("Update available: {} -> {}", upd.current, upd.version);
             if check_only {
                 println!(
-                    "Run `fz-darkmode-patcher update` to install it, or see {}",
+                    "Run `filezilla-darkmode-patcher update` to install it, or see {}",
                     upd.page
                 );
                 return Ok(());

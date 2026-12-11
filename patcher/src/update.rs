@@ -3,7 +3,7 @@
 //! The patcher keeps itself current the same way other small Windows tools do:
 //! it asks the GitHub Releases API for the latest published version of its own
 //! repository, and if that is newer than the running build it downloads the new
-//! `fz-darkmode-patcher.exe`, checks it against the SHA-256 that `release.ps1`
+//! `filezilla-darkmode-patcher.exe`, checks it against the SHA-256 that `release.ps1`
 //! published next to it, and swaps it into place.
 //!
 //! The swap is the usual Windows dance: a running exe cannot be overwritten, but
@@ -19,8 +19,8 @@ use std::path::{Path, PathBuf};
 /// The repository whose releases we update from.
 const OWNER_REPO: &str = "WelFedTed/filezilla-darkmode-patch";
 /// The release asset that is this program, and the file holding its checksum.
-const ASSET: &str = "fz-darkmode-patcher.exe";
-const ASSET_SHA256: &str = "fz-darkmode-patcher.exe.sha256";
+const ASSET: &str = "filezilla-darkmode-patcher.exe";
+const ASSET_SHA256: &str = "filezilla-darkmode-patcher.exe.sha256";
 
 /// A newer release than the one running.
 pub struct Available {
@@ -205,7 +205,7 @@ mod http {
     use windows::core::{w, PCWSTR};
     use windows::Win32::Networking::WinHttp::*;
 
-    const AGENT: PCWSTR = w!("fz-darkmode-patcher");
+    const AGENT: PCWSTR = w!("filezilla-darkmode-patcher");
 
     /// GET a GitHub API resource. `Ok(None)` means 404 — e.g. the repository has
     /// no releases yet, which we treat as "nothing newer".
@@ -361,7 +361,7 @@ mod tests {
     fn checksum_token() {
         let hex = "a".repeat(64);
         assert_eq!(
-            parse_sha256(&format!("{hex}  fz-darkmode-patcher.exe")),
+            parse_sha256(&format!("{hex}  filezilla-darkmode-patcher.exe")),
             Some(hex.clone())
         );
         assert_eq!(parse_sha256(&hex), Some(hex));

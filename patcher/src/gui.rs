@@ -69,7 +69,7 @@ impl Render for PatcherWindow {
             .child(body)
             .children(self.update.as_ref().map(|u| {
                 div().text_color(rgb(0x4ec9b0)).child(format!(
-                    "Update available: {} (you have {}). Run  fz-darkmode-patcher update  to install it.",
+                    "Update available: {} (you have {}). Run  filezilla-darkmode-patcher update  to install it.",
                     u.version, u.current
                 ))
             }))

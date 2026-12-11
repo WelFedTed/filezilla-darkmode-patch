@@ -35,23 +35,23 @@ try {
     }
     # Build the add-on DLL and the zlib proxy first, then stage both so the
     # patcher embeds the real DLLs (not the build.rs placeholders).
-    Invoke-Step 'Build add-on DLL' { cargo build -p fz-darkmode-addon --release }
+    Invoke-Step 'Build add-on DLL' { cargo build -p filezilla-darkmode-addon --release }
     Invoke-Step 'Build zlib proxy' { & (Join-Path $PSScriptRoot 'build-proxy.ps1') -OutDir (Join-Path $root 'target\release') }
     $embedded = Join-Path $root 'patcher\embedded'
     New-Item -ItemType Directory -Force $embedded | Out-Null
-    Copy-Item (Join-Path $root 'target\release\fz_darkmode.dll') (Join-Path $embedded 'fz_darkmode.dll') -Force
+    Copy-Item (Join-Path $root 'target\release\filezilla_darkmode.dll') (Join-Path $embedded 'filezilla_darkmode.dll') -Force
     Copy-Item (Join-Path $root 'target\release\zlib1.dll') (Join-Path $embedded 'zlib1.dll') -Force
-    Invoke-Step 'Build patcher' { cargo build -p fz-darkmode-patcher --release }
+    Invoke-Step 'Build patcher' { cargo build -p filezilla-darkmode-patcher --release }
 
     $dist = Join-Path $root 'dist'
     New-Item -ItemType Directory -Force $dist | Out-Null
-    $exe = Join-Path $dist 'fz-darkmode-patcher.exe'
-    Copy-Item target/release/fz-darkmode-patcher.exe $exe -Force
+    $exe = Join-Path $dist 'filezilla-darkmode-patcher.exe'
+    Copy-Item target/release/filezilla-darkmode-patcher.exe $exe -Force
 
     Write-Host '==> Smoke test' -ForegroundColor Cyan
     $reported = & $exe --version
-    if ($LASTEXITCODE -or $reported -ne "fz-darkmode-patcher $version") {
-        throw "smoke test: --version printed '$reported' (exit $LASTEXITCODE), expected 'fz-darkmode-patcher $version'"
+    if ($LASTEXITCODE -or $reported -ne "filezilla-darkmode-patcher $version") {
+        throw "smoke test: --version printed '$reported' (exit $LASTEXITCODE), expected 'filezilla-darkmode-patcher $version'"
     }
     $json = & $exe status --json
     switch ($LASTEXITCODE) {
@@ -61,9 +61,9 @@ try {
     }
 
     $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$hash  fz-darkmode-patcher.exe" | Set-Content "$exe.sha256" -Encoding ascii -NoNewline
+    "$hash  filezilla-darkmode-patcher.exe" | Set-Content "$exe.sha256" -Encoding ascii -NoNewline
     $size = '{0:N1} MB' -f ((Get-Item $exe).Length / 1MB)
-    Write-Host "==> Built dist\fz-darkmode-patcher.exe v$version ($size)" -ForegroundColor Green
+    Write-Host "==> Built dist\filezilla-darkmode-patcher.exe v$version ($size)" -ForegroundColor Green
     Write-Host "    sha256 $hash"
 }
 finally {

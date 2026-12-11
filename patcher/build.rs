@@ -14,7 +14,7 @@ fn main() {
     // build" at runtime (see engine::patch), so the exe still compiles and runs.
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("embedded");
     std::fs::create_dir_all(&dir).expect("create embedded dir");
-    for name in ["fz_darkmode.dll", "zlib1.dll"] {
+    for name in ["filezilla_darkmode.dll", "zlib1.dll"] {
         let path = dir.join(name);
         if !path.exists() {
             std::fs::write(&path, []).expect("write placeholder");

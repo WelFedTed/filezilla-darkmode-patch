@@ -1,5 +1,5 @@
 [package]
-name = "fz-darkmode-addon"
+name = "filezilla-darkmode-addon"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ repository.workspace = true
 # The code half of the add-on (see src/lib.rs). The companion zlib1.dll proxy
 # forwards a few early zlib calls here so this DLL is loaded into FileZilla at
 # start-up; those calls are served by src/shim.rs and passed to the real zlib.
-name = "fz_darkmode"
+name = "filezilla_darkmode"
 crate-type = ["cdylib"]
 
 [dependencies.windows]
