@@ -24,7 +24,46 @@ existing FileZilla installation.
   Windows). Your choice is saved; switching may require a FileZilla restart.
 - **Patch** and **Unpatch** are both one click. Unpatching removes the add-on
   and leaves FileZilla exactly as it was.
+- The same `.exe` is also a **command-line tool** (see below), for scripting
+  and deployment.
 - The patcher **updates itself** from GitHub releases.
+
+## Command line
+
+Double-clicking the `.exe` opens the patcher window. Run it from a terminal
+with a command to use it as a CLI instead:
+
+```text
+fz-darkmode-patcher                     open the patcher window
+fz-darkmode-patcher status [--json]     show the detected FileZilla and patch state
+fz-darkmode-patcher patch [--force]     install the dark mode add-on
+fz-darkmode-patcher unpatch             remove it
+fz-darkmode-patcher gui                 open the patcher window
+fz-darkmode-patcher --help
+```
+
+Every command accepts `--path <folder>` to use a specific FileZilla folder (for
+example a portable copy) instead of the detected install. `patch` refuses an
+untested FileZilla version unless you pass `--force`.
+
+Patching a FileZilla in `Program Files` needs an **administrator terminal**;
+`status` tells you whether you have write access.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Success (including "not patched, nothing to remove") |
+| 1 | Other error |
+| 2 | Invalid arguments |
+| 3 | FileZilla not found |
+| 4 | Untested FileZilla version (re-run with `--force`) |
+| 5 | FileZilla is running; close it first |
+| 6 | No write access to the FileZilla folder (run as administrator) |
+| 7 | The add-on is not included in this build |
+
+One `.exe` serves both: it is a console program, so terminals wait for it and
+receive its output and exit code. On Windows 11 24H2 and later it opens no
+console window when double-clicked. On older Windows a console window may
+flash briefly before the patcher window appears.
 
 ## How it works
 
@@ -61,8 +100,9 @@ framework from the Zed editor.
 
 ## Safety notes
 
-- The patcher needs administrator rights to write into `Program Files`, so
-  Windows shows a UAC prompt at launch.
+- Writing into `Program Files` needs administrator rights. The patcher does
+  not ask for them up front: the window will ask when you patch, and the CLI
+  tells you to use an administrator terminal.
 - Because an unsigned executable that writes to `Program Files` and updates
   itself looks suspicious, SmartScreen and antivirus may warn on first run.
   Releases are published from signed CI builds; see the release notes for the

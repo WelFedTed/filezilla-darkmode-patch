@@ -1,34 +1,33 @@
-use gpui::prelude::*;
-use gpui::{div, px, rgb, size, App, Bounds, Window, WindowBounds, WindowOptions};
-use gpui_platform::application;
+//! FileZilla Dark Mode Patcher: one exe that is both a GUI (no arguments) and
+//! a CLI (any arguments). See console.rs for how one exe serves both.
 
-struct Patcher;
+mod cli;
+mod console;
+mod engine;
+mod gui;
 
-impl Render for Patcher {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .bg(rgb(0x1e1e1e))
-            .size_full()
-            .justify_center()
-            .items_center()
-            .text_color(rgb(0xe0e0e0))
-            .child("FileZilla Dark Mode Patcher")
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args_os().collect();
+
+    if args.len() <= 1 {
+        console::prepare_gui();
+        gui::run();
+        return ExitCode::SUCCESS;
     }
-}
 
-fn main() {
-    application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(640.), px(420.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            |_, cx| cx.new(|_| Patcher),
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+    let opened_console = console::prepare_cli();
+    match cli::run(args) {
+        cli::Outcome::OpenGui => {
+            gui::run();
+            ExitCode::SUCCESS
+        }
+        cli::Outcome::Exit(code) => {
+            if opened_console {
+                console::pause();
+            }
+            ExitCode::from(code)
+        }
+    }
 }
