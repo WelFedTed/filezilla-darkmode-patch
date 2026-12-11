@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "updated": "2026-12-11",
+  "notes": "Versions the dark-mode add-on has been tested against. The patcher fetches the newest copy of this file from the repo at startup and warns when the installed FileZilla version is not listed.",
+  "tested": [
+    {
+      "version": "3.72.1",
+      "wx": "3.2",
+      "status": "ok",
+      "notes": "Baseline development/test version."
+    }
+  ]
+}

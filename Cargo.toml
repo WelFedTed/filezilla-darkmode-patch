@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["patcher", "addon"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/WelFedTed/filezilla-darkmode-patch"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "abort"
