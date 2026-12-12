@@ -1,7 +1,8 @@
 //! The patcher window: shows the detected FileZilla and its patch state, with
 //! buttons to install or remove dark mode, start FileZilla, pick another
 //! FileZilla folder (portable copies), check GitHub for a newer patcher, and
-//! update to it.
+//! update to it. A Look row chooses whether FileZilla starts dark, light, or
+//! following Windows' app mode (Auto).
 //!
 //! The window runs unelevated. A change to a folder it cannot write (FileZilla
 //! under Program Files) is handed to an elevated helper through the UAC prompt;
@@ -9,6 +10,7 @@
 
 use crate::elevate;
 use crate::engine::{self, compat::CompatList, Error, Status};
+use crate::look::{self, Look};
 use crate::update;
 use gpui::prelude::*;
 use gpui::{
@@ -36,6 +38,8 @@ struct PatcherWindow {
     busy: Option<&'static str>,
     /// The result of the last action: Ok(message) or Err(message).
     message: Option<Result<String, String>>,
+    /// The look FileZilla starts in.
+    look: Look,
 }
 
 fn load_status(dir: Option<&Path>) -> Result<Status, String> {
@@ -139,6 +143,36 @@ impl PatcherWindow {
             });
         })
         .detach();
+    }
+
+    /// Save the look FileZilla starts in. It is read when FileZilla starts, so
+    /// a FileZilla that is already open keeps its current look until restarted.
+    fn choose_look(&mut self, choice: Look, cx: &mut Context<Self>) {
+        if self.busy.is_some() || choice == self.look {
+            return;
+        }
+        self.message = Some(match look::set(choice) {
+            Ok(()) => {
+                self.look = choice;
+                let (patched, running) = match &self.status {
+                    Ok(st) => (st.patched, st.running),
+                    Err(_) => (false, false),
+                };
+                let what = match choice {
+                    Look::Auto => "follow Windows' light or dark app mode".to_string(),
+                    other => format!("start {}", other.label().to_ascii_lowercase()),
+                };
+                Ok(if !patched {
+                    format!("Saved. Once dark mode is installed, FileZilla will {what}.")
+                } else if running {
+                    format!("Saved. Restart FileZilla and it will {what}.")
+                } else {
+                    format!("Saved. FileZilla will {what} from now on.")
+                })
+            }
+            Err(e) => Err(format!("Could not save the look: {e}")),
+        });
+        cx.notify();
     }
 
     /// Start FileZilla from the folder shown, as the user running this window
@@ -407,6 +441,21 @@ impl Render for PatcherWindow {
             Err(text) => div().text_color(rgb(RED)).child(text.clone()),
         });
         let actions = self.actions(cx);
+        let look_row = div()
+            .flex()
+            .gap_3()
+            .items_center()
+            .child(div().w(px(150.)).text_color(rgb(MUTED)).child("Look"))
+            .child(div().flex().gap_2().children(Look::ALL.map(|choice| {
+                let id = match choice {
+                    Look::Auto => "look-auto",
+                    Look::Light => "look-light",
+                    Look::Dark => "look-dark",
+                };
+                button(id, choice.label(), choice == self.look).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.choose_look(choice, cx)),
+                )
+            })));
 
         div()
             .flex()
@@ -418,6 +467,7 @@ impl Render for PatcherWindow {
             .text_color(rgb(0xe0e0e0))
             .child(div().text_xl().child("FileZilla Dark Mode Patcher"))
             .child(body)
+            .child(look_row)
             .children(notice)
             .child(actions)
             .children(message)
@@ -438,7 +488,7 @@ pub fn run() {
     let platform = gpui_platform_windows::WindowsPlatform::new(false)
         .expect("failed to initialize the Windows platform");
     Application::with_platform(Rc::new(platform)).run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(640.), px(420.)), cx);
+        let bounds = Bounds::centered(None, size(px(640.), px(470.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -456,6 +506,7 @@ pub fn run() {
                         update,
                         busy: None,
                         message: None,
+                        look: look::get(),
                     }
                 })
             },

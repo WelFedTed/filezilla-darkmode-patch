@@ -49,6 +49,12 @@ pub enum Command {
         #[arg(long, value_name = "PATH")]
         path: Option<PathBuf>,
     },
+    /// Show or choose the look FileZilla starts in (applies from its next start)
+    Theme {
+        /// auto follows Windows' app mode; leave out to show the current choice
+        #[arg(value_enum)]
+        look: Option<crate::look::Look>,
+    },
     /// Update the patcher itself to the latest GitHub release
     Update {
         /// Only report whether an update is available; do not install it
@@ -79,6 +85,7 @@ pub fn run(args: Vec<OsString>) -> Outcome {
         Command::Patch { path, force } => patch(path, force, &list),
         Command::Unpatch { path } => unpatch(path),
         Command::Update { check } => update(check),
+        Command::Theme { look } => theme(look),
     };
     match result {
         Ok(()) => Outcome::Exit(0),
@@ -87,6 +94,20 @@ pub fn run(args: Vec<OsString>) -> Outcome {
             Outcome::Exit(e.exit_code())
         }
     }
+}
+
+fn theme(look: Option<crate::look::Look>) -> Result<(), Error> {
+    match look {
+        None => println!("Theme: {}", crate::look::get().key()),
+        Some(look) => {
+            crate::look::set(look)?;
+            println!(
+                "Theme set to {}. It applies the next time FileZilla starts.",
+                look.key()
+            );
+        }
+    }
+    Ok(())
 }
 
 fn status(path: Option<PathBuf>, json: bool, list: &CompatList) -> Result<(), Error> {

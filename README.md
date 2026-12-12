@@ -21,8 +21,12 @@ existing FileZilla installation.
 - It **checks your FileZilla version** against a list of tested versions and
   **warns you clearly** if yours is untested (you can still choose to proceed).
 - **Install dark mode** and **Remove dark mode** are both one click. While
-  installed, FileZilla always starts dark (menu bar, toolbar, panels, lists,
-  dialogs, title bar). Removing it restores FileZilla's original files exactly.
+  installed, FileZilla starts dark (menu bar, toolbar, panels, lists, dialogs,
+  title bar). Removing it restores FileZilla's original files exactly.
+- **Look: Auto / Light / Dark** chooses how FileZilla starts. Auto follows
+  Windows' app mode (Settings > Personalisation > Colours > "Choose your app
+  mode"); Light leaves FileZilla's normal look untouched without removing dark
+  mode. The choice applies the next time FileZilla starts.
   **Start FileZilla** opens it straight from the patcher to see the result.
 - The dark theme follows the colours and flat style of **Visual Studio Code's
   "Dark 2026"** theme: quiet one-pixel outlines, a blue accent on the focused
@@ -48,6 +52,7 @@ filezilla-darkmode-patcher status [--json]     show the detected FileZilla and p
 filezilla-darkmode-patcher patch [--force]     install the dark mode add-on
 filezilla-darkmode-patcher unpatch             remove it
 filezilla-darkmode-patcher update [--check]    update the patcher to the latest release
+filezilla-darkmode-patcher theme [auto|light|dark]  show or choose the look FileZilla starts in
 filezilla-darkmode-patcher gui                 open the patcher window
 filezilla-darkmode-patcher --help
 ```
@@ -62,6 +67,10 @@ downloads the new `filezilla-darkmode-patcher.exe`, verifies it against the publ
 start it). Pass `--check` to only report whether an update is available. When a
 newer release is out, the window offers an **Update patcher** button that does
 the same and restarts into the new version.
+
+`theme` with no argument shows the current choice; with one it saves it for
+the current user (no administrator rights needed). It applies the next time
+FileZilla starts. Nothing saved means dark.
 
 From the command line, patching a FileZilla in `Program Files` needs an
 **administrator terminal** (`status` tells you whether you have write access).

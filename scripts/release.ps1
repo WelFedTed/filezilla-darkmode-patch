@@ -85,7 +85,7 @@ try {
     Assert-Ok 'git tag'
     git push origin $tag
     Assert-Ok 'git push tag'
-    gh release create $tag @assets --title "FileZilla Dark Mode Patcher $tag" --notes-file $notesFile
+    gh release create $tag @assets --title $tag --notes-file $notesFile
     Assert-Ok 'gh release create'
     Write-Host "==> Published $tag" -ForegroundColor Green
 }

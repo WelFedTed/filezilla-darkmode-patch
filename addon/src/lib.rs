@@ -14,7 +14,8 @@
 //!
 //! # What it does
 //!
-//! On load it starts one background thread that applies Windows dark-mode
+//! On load it starts one background thread. Unless the look chosen in the
+//! patcher is light (see [`settings`]), that thread applies Windows dark-mode
 //! theming to FileZilla's windows (see [`theme`]) and keeps watching for windows
 //! opened later, such as dialogs and the Settings window. The colours follow
 //! VS Code's Dark 2026 theme (see [`palette`]). Everything it changes is in
@@ -30,6 +31,7 @@ mod edges;
 mod icons;
 mod log;
 mod palette;
+mod settings;
 mod shim;
 mod syscolor;
 mod theme;
@@ -72,6 +74,14 @@ unsafe extern "system" fn worker(_param: *mut c_void) -> u32 {
         "filezilla-darkmode add-on {} loaded",
         env!("CARGO_PKG_VERSION")
     );
+    // The look chosen in the patcher. For Light, leave FileZilla exactly as it
+    // is: no hooks, no theming. (The zlib calls still pass through, see shim.)
+    let (choice, dark) = settings::use_dark();
+    if !dark {
+        log::dlog!("look: {choice:?}, so light: leaving FileZilla as it is");
+        return 0;
+    }
+    log::dlog!("look: {choice:?}, so dark");
     // Put the process into dark app mode and redirect the system colors before
     // wxWidgets builds and paints its windows, so they come up dark from the
     // start with little or no flashing.

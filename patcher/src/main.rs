@@ -7,6 +7,7 @@ mod elevate;
 mod embedded;
 mod engine;
 mod gui;
+mod look;
 mod update;
 
 use std::process::ExitCode;
