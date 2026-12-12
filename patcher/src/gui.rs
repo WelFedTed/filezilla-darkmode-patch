@@ -98,6 +98,8 @@ enum Kind {
     Warning,
     /// A small primary button (the update banner).
     PrimarySmall,
+    /// An ordinary button the size of a main one (Close FileZilla).
+    Plain,
     /// A small ordinary button.
     Secondary,
     /// Remove dark mode.
@@ -116,7 +118,9 @@ fn button(id: &'static str, label: impl Into<SharedString>, kind: Kind) -> State
         .rounded(px(4.))
         .cursor_pointer();
     let b = match kind {
-        Kind::Primary | Kind::Warning => b.h(px(36.)).px(px(18.)).font_weight(FontWeight::SEMIBOLD),
+        Kind::Primary | Kind::Warning | Kind::Plain => {
+            b.h(px(36.)).px(px(18.)).font_weight(FontWeight::SEMIBOLD)
+        }
         Kind::PrimarySmall | Kind::Secondary => b.h(px(26.)).px(px(10.)).text_size(px(12.)),
         Kind::Danger => b.h(px(28.)).px(px(12.)).text_size(px(12.)),
         Kind::Link => b.text_size(px(12.)),
@@ -137,6 +141,12 @@ fn button(id: &'static str, label: impl Into<SharedString>, kind: Kind) -> State
             .border_color(rgb(AMBER_BORDER))
             .text_color(rgb(AMBER_TEXT))
             .hover(|s| s.bg(rgb(0x4a3d08))),
+        Kind::Plain => b
+            .bg(rgb(CONTROL))
+            .border_1()
+            .border_color(rgb(CONTROL_BORDER))
+            .text_color(rgb(STRONG))
+            .hover(|s| s.bg(rgb(0x333333))),
         Kind::Secondary => b
             .bg(rgb(CONTROL))
             .border_1()
@@ -356,6 +366,32 @@ impl PatcherWindow {
         cx.notify();
     }
 
+    /// Ask the FileZilla shown to close, as its own close button would. It may
+    /// still ask about queued transfers; the status updates once it has gone.
+    fn close_filezilla(&mut self, cx: &mut Context<Self>) {
+        let Ok(st) = &self.status else { return };
+        if self.busy.is_some() {
+            return;
+        }
+        self.message = Some(if engine::process::request_close(&st.exe) > 0 {
+            Ok(
+                "Asked FileZilla to close. If it asks about queued transfers, answer it there."
+                    .to_string(),
+            )
+        } else {
+            Err(
+                "Couldn't reach FileZilla's window. Close FileZilla yourself, then try again."
+                    .to_string(),
+            )
+        });
+        cx.notify();
+    }
+
+    fn close_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        button("close-filezilla", "Close FileZilla", Kind::Plain)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_filezilla(cx)))
+    }
+
     /// Start FileZilla from the folder shown, as the user running this window
     /// (not elevated), so it can be tried straight after patching.
     fn launch(&mut self, cx: &mut Context<Self>) {
@@ -470,7 +506,7 @@ impl PatcherWindow {
                         .and_then(|exe| std::process::Command::new(exe).spawn())
                         .is_ok();
                     if restarted {
-                        let _ = cx.update(|cx| cx.quit());
+                        cx.update(|cx| cx.quit());
                     } else {
                         let _ = this.update(cx, |this, cx| {
                             this.busy = None;
@@ -600,16 +636,18 @@ impl PatcherWindow {
                 detail
             };
             let head = heading(glyph, color, tile, title.into(), detail.into());
-            let action = (!st.running).then(|| {
+            let action = if st.running {
+                self.close_button(cx)
+            } else {
                 let kind = if tested { Kind::Primary } else { Kind::Warning };
                 button("patch", label, kind).on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         this.start(Action::Patch { force: !tested }, cx)
                     },
                 ))
-            });
+            };
             if tested {
-                return card.child(head.children(action));
+                return card.child(head.child(action));
             }
             // Untested: the warning first, then the button under it.
             let version = st.version.as_deref().unwrap_or("");
@@ -663,7 +701,7 @@ impl PatcherWindow {
             return card
                 .child(head)
                 .child(callout)
-                .children(action.map(|a| div().flex().child(a)));
+                .child(div().flex().child(action));
         }
 
         // Installed and current: the look decides what FileZilla does next.
@@ -695,12 +733,14 @@ impl PatcherWindow {
         } else {
             detail
         };
-        let action = (!st.running).then(|| {
+        let action = if st.running {
+            self.close_button(cx)
+        } else {
             button("launch", "Start FileZilla", Kind::Primary)
                 .child(icon(PLAY, 0xffffff, 11.))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.launch(cx)))
-        });
-        card.child(heading(glyph, color, tile, title.into(), detail.into()).children(action))
+        };
+        card.child(heading(glyph, color, tile, title.into(), detail.into()).child(action))
     }
 
     /// Folder, version, add-on and whether FileZilla is running.
