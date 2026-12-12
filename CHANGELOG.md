@@ -4,6 +4,11 @@ What changed in each release, in plain terms. `scripts/release.ps1` publishes
 the section for the version being released as that release's notes on GitHub,
 so add a section here before releasing.
 
+## Unreleased
+
+- New icon: an amber contrast symbol (a half-filled circle, for light and
+  dark) in place of the moon, still on the stamp-shaped tile.
+
 ## 0.1.6 — 2026-12-12
 
 - While FileZilla is open, the patcher offers **Close FileZilla**, so you can

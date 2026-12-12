@@ -5,8 +5,8 @@
 
 .DESCRIPTION
     An original design (FileZilla's own logo is deliberately not used): an amber
-    crescent moon on a dark tile perforated like a postage stamp, the outline of
-    FileZilla's own icon. Every size is rendered directly at that
+    contrast symbol (a ring, half filled) on a dark tile perforated like a
+    postage stamp, the outline of FileZilla's own icon. Every size is rendered directly at that
     size with supersampled anti-aliasing, so the small sizes stay crisp, and the
     PNG and ICO files are written with nothing but .NET's built-in zlib. Output is
     deterministic; the .ico is committed, so this only needs re-running to change
@@ -57,10 +57,16 @@ public static class PatcherIcon
     static void Sample(double x, double y, out double R, out double G, out double B, out double A)
     {
         R = G = B = A = 0;
-        // Crescent moon: a disc with an offset disc cut away, plus a small star.
-        bool moon = InCircle(x, y, 0.47, 0.53, 0.29) && !InCircle(x, y, 0.60, 0.42, 0.25);
-        bool star = InCircle(x, y, 0.75, 0.30, 0.05);
-        if (moon || star) { R = 0xf5; G = 0xc5; B = 0x42; A = 1; return; }
+        // Contrast symbol: an amber ring, its left half filled amber and its
+        // right half dark: light and dark side by side.
+        if (InCircle(x, y, 0.5, 0.5, 0.305))
+        {
+            bool amber = x <= 0.5 || !InCircle(x, y, 0.5, 0.5, 0.255);
+            if (amber) { R = 0xf5; G = 0xc5; B = 0x42; }
+            else { R = G = B = 0x1f; }
+            A = 1;
+            return;
+        }
 
         const double H = 0.48;
         double d = Square(x, y, H), p = Perforations(x, y, H);

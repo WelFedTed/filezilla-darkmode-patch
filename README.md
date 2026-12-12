@@ -139,8 +139,9 @@ run the tests, build the release exe and smoke-test it:
 The result is `dist\filezilla-darkmode-patcher.exe` plus a `.sha256` checksum file.
 
 The exe's icon is `patcher/resources/app.ico`, drawn by `scripts/make-icon.ps1`
-(re-run it only to change the design): an original moon design on a tile with
-the perforated postage-stamp outline of FileZilla's own icon. Its version details (Properties >
+(re-run it only to change the design): an original amber contrast symbol (a
+half-filled circle, for light and dark) on a tile with the perforated
+postage-stamp outline of FileZilla's own icon. Its version details (Properties >
 Details) are generated from `Cargo.toml` at build time.
 
 To publish a release, bump `version` in `Cargo.toml`, rename the `## Unreleased`
