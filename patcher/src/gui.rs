@@ -1023,6 +1023,9 @@ pub fn run() {
                     title: Some("FileZilla Dark Mode Patcher".into()),
                     ..Default::default()
                 }),
+                // The layout is made for this one size: no resize border and
+                // no Maximise button.
+                is_resizable: false,
                 ..Default::default()
             },
             move |_, cx| {
