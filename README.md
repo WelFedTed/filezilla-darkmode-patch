@@ -22,7 +22,10 @@ existing FileZilla installation.
   **warns you clearly** if yours is untested (you can still choose to proceed).
 - **Install dark mode** and **Remove dark mode** are both one click. While
   installed, FileZilla always starts dark (menu bar, toolbar, panels, lists,
-  title bar). Removing it restores FileZilla's original files exactly.
+  dialogs, title bar). Removing it restores FileZilla's original files exactly.
+- The dark theme follows the colours and flat style of **Visual Studio Code's
+  "Dark 2026"** theme: quiet one-pixel outlines, a blue accent on the focused
+  box and selected tab, a blue default button, and single-colour toolbar icons.
 - It asks for **administrator rights only when needed**: the window runs
   normally and shows the Windows prompt when you install into or remove from
   `Program Files`.
@@ -83,9 +86,20 @@ break on every FileZilla release and invalidate its digital signature.
 
 Instead, the patcher installs a small companion library into the FileZilla
 program folder. When FileZilla starts, the add-on applies Windows' dark theme
-to the application's windows and controls and supplies dark colors where
-FileZilla asks the system for them. To remove the patch, the add-on file is
-deleted — nothing about FileZilla itself is changed.
+to the application's windows and controls, supplies dark colors where
+FileZilla asks the system for them, and draws the parts Windows draws through
+its theme engine (tabs, buttons, text-box outlines, column headers, menu items)
+flat and dark itself. All of this happens in the memory of the running
+FileZilla. To remove the patch, the add-on file is deleted — nothing about
+FileZilla itself is changed.
+
+To see what the add-on is doing, set the environment variable
+`FILEZILLA_DARKMODE_LOG=1` before starting FileZilla. It then writes a log to
+`%TEMP%\filezilla-darkmode.log`:
+
+```powershell
+$env:FILEZILLA_DARKMODE_LOG = 1; & "C:\Program Files\FileZilla FTP Client\filezilla.exe"
+```
 
 If anything inside the add-on fails, it does nothing rather than risk the host
 application.
@@ -112,7 +126,8 @@ run the tests, build the release exe and smoke-test it:
 The result is `dist\filezilla-darkmode-patcher.exe` plus a `.sha256` checksum file.
 
 The exe's icon is `patcher/resources/app.ico`, drawn by `scripts/make-icon.ps1`
-(re-run it only to change the design). Its version details (Properties >
+(re-run it only to change the design): an original moon design on a tile with
+the perforated postage-stamp outline of FileZilla's own icon. Its version details (Properties >
 Details) are generated from `Cargo.toml` at build time.
 
 To publish a release, bump `version` in `Cargo.toml`, rename the `## Unreleased`

@@ -32,6 +32,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 // harmless no-op, so we try both.
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
 const DWMWA_USE_IMMERSIVE_DARK_MODE_PRE20H1: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(19);
+// Windows 11: the window outline, title bar and title text colours. Older
+// versions reject them, which is harmless.
+const DWMWA_BORDER_COLOR: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(34);
+const DWMWA_CAPTION_COLOR: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(35);
+const DWMWA_TEXT_COLOR: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(36);
 
 /// uxtheme's `SetPreferredAppMode` (export ordinal 135, Windows 10 1903+).
 type SetPreferredAppModeFn = unsafe extern "system" fn(i32) -> i32;
@@ -71,7 +76,8 @@ fn theme_one(hwnd: HWND) {
     }
 }
 
-/// Give a top-level window a dark title bar.
+/// Give a top-level window a dark title bar, coloured like the rest of the
+/// window chrome on Windows 11.
 fn dark_titlebar(hwnd: HWND) {
     let on: BOOL = TRUE;
     let ptr = &on as *const _ as *const c_void;
@@ -79,6 +85,18 @@ fn dark_titlebar(hwnd: HWND) {
     unsafe {
         if DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ptr, size).is_err() {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_PRE20H1, ptr, size);
+        }
+        for (attr, color) in [
+            (DWMWA_CAPTION_COLOR, crate::palette::PANEL),
+            (DWMWA_BORDER_COLOR, crate::palette::BORDER),
+            (DWMWA_TEXT_COLOR, crate::palette::TEXT),
+        ] {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                attr,
+                &color as *const _ as *const c_void,
+                std::mem::size_of_val(&color) as u32,
+            );
         }
     }
 }

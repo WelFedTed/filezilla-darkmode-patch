@@ -6,11 +6,13 @@
 //! For each window we:
 //!   - swap the class background brush of wxWidgets-registered classes to a dark
 //!     one, so panels such as the Quickconnect bar erase dark;
-//!   - strip the visual style from the native toolbar and status bars so they
-//!     fall back to the (now dark) system button-face colour;
+//!   - strip the visual style from the native toolbar so it falls back to the
+//!     (now dark) system button-face colour, and redraw its icons in greys
+//!     (see [`crate::icons`]); paint status bars entirely ourselves;
 //!   - give column headers, text boxes and combo boxes the system's dark
 //!     variants of their themes;
 //!   - subclass the window so we can recolour static labels via WM_CTLCOLORSTATIC,
+//!     give popup menus the menu colour via WM_INITMENUPOPUP,
 //!     text boxes and lists via WM_CTLCOLOREDIT / WM_CTLCOLORLISTBOX (their
 //!     default white brush comes from inside user32, out of the hook's reach),
 //!     and, on top-level windows, owner-paint the menu bar via the undocumented
@@ -19,7 +21,8 @@
 //!     the above and are coloured by explicit messages, so we force their
 //!     background dark and lighten the dark text colours FileZilla gives them.
 //!
-//! All of this only touches windows and classes this process owns.
+//! Colours come from [`crate::palette`] (VS Code's Dark 2026 theme). All of
+//! this only touches windows and classes this process owns.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -29,36 +32,28 @@ use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateSolidBrush, DrawTextW, EndPaint, ExcludeClipRect, FillRect, FrameRect,
-    GetDeviceCaps, GetObjectW, GetWindowDC, InvalidateRect, RedrawWindow, ReleaseDC, SelectObject,
-    SetBkColor, SetBkMode, SetTextColor, BS_SOLID, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
-    DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HGDIOBJ, LOGBRUSH, LOGPIXELSX,
-    PAINTSTRUCT, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, TRANSPARENT,
+    GetDeviceCaps, GetObjectW, GetTextColor, GetWindowDC, InvalidateRect, RedrawWindow, ReleaseDC,
+    SelectObject, SetBkColor, SetBkMode, SetTextColor, BS_SOLID, DT_CENTER, DT_END_ELLIPSIS,
+    DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HGDIOBJ, LOGBRUSH,
+    LOGPIXELSX, PAINTSTRUCT, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{SetWindowTheme, DRAWITEMSTRUCT, ODA_DRAWENTIRE};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, DrawMenuBar, GetClassNameW, GetClientRect, GetDlgCtrlID,
     GetMenu, GetMenuBarInfo, GetMenuItemInfoW, GetParent, GetSystemMetrics, GetWindowLongPtrW,
-    GetWindowRect, SendMessageW, SetClassLongPtrW, SetWindowLongPtrW, GCLP_HBRBACKGROUND,
-    GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, MENUBARINFO, MENUITEMINFOW, MIIM_STRING,
-    OBJECT_IDENTIFIER, SM_CXBORDER, SM_CXEDGE, WM_CTLCOLORBTN, WM_CTLCOLORDLG, WM_CTLCOLOREDIT,
-    WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT, WM_KILLFOCUS,
+    GetWindowRect, RegisterWindowMessageW, SendMessageW, SetClassLongPtrW, SetMenuInfo,
+    SetWindowLongPtrW, GCLP_HBRBACKGROUND, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HMENU,
+    MENUBARINFO, MENUINFO, MENUITEMINFOW, MIIM_STRING, MIM_BACKGROUND, OBJECT_IDENTIFIER,
+    SM_CXBORDER, SM_CXEDGE, WM_CTLCOLORBTN, WM_CTLCOLORDLG, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
+    WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT, WM_INITMENUPOPUP, WM_KILLFOCUS,
     WM_NCDESTROY, WM_NCPAINT, WM_PAINT, WM_PRINTCLIENT, WM_SETFOCUS, WM_SIZE, WS_BORDER,
     WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE,
 };
 
-// Palette (COLORREF is 0x00BBGGRR).
-const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
-    COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
-}
-const PANEL: COLORREF = rgb(0x2b, 0x2b, 0x2b);
-/// Text boxes, lists and the message log: matches the hooked COLOR_WINDOW.
-const FIELD: COLORREF = rgb(0x1e, 0x1e, 0x1e);
-const TEXT: COLORREF = rgb(0xe0, 0xe0, 0xe0);
-/// Control borders, status-bar separators and tree lines: visible but quiet.
-const BORDER: COLORREF = rgb(0x48, 0x48, 0x48);
-/// The border of the text box that has the keyboard focus.
-const BORDER_FOCUS: COLORREF = rgb(0x70, 0x70, 0x70);
+use crate::icons;
+use crate::log::dlog;
+use crate::palette::*;
 
 // Status-bar messages (commctrl.h).
 const SB_GETTEXTW: u32 = 0x040D;
@@ -83,10 +78,12 @@ const CF_EFFECTS: usize = 8;
 const CF_TEXT_COLOR: usize = 20;
 const CF_BACK_COLOR: usize = 96;
 const CHARFORMAT2W_SIZE: usize = 116;
-const MENU_BG: COLORREF = rgb(0x2b, 0x2b, 0x2b);
-const MENU_HOT: COLORREF = rgb(0x3e, 0x3e, 0x3e);
-const MENU_PRESSED: COLORREF = rgb(0x4a, 0x4a, 0x4a);
-const MENU_LINE: COLORREF = rgb(0x1a, 0x1a, 0x1a);
+
+/// Asks a toolbar, on its own thread, to recolour its icons (see [`icons`]).
+fn recolor_message() -> u32 {
+    static MSG: OnceLock<u32> = OnceLock::new();
+    *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("FileZillaDarkModeRecolorToolbar")) })
+}
 
 // Undocumented menu-bar owner-draw messages.
 const WM_UAHDRAWMENU: u32 = 0x0091;
@@ -95,7 +92,9 @@ const OBJID_MENU: i32 = -3;
 const ODS_SELECTED: u32 = 0x0001;
 const ODS_HOTLIGHT: u32 = 0x0040;
 
-fn brush(color: COLORREF) -> HBRUSH {
+/// A shared solid brush of one colour, created on first use and kept for the
+/// life of the process (callers must not delete it).
+pub(crate) fn brush(color: COLORREF) -> HBRUSH {
     static CACHE: OnceLock<Mutex<HashMap<u32, isize>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut map = cache.lock().unwrap();
@@ -126,6 +125,8 @@ enum Kind {
     StatusBar,
     /// A text box: its border brightens while it has the focus.
     Edit,
+    /// The toolbar: its icons are recoloured whenever it gets new ones.
+    Toolbar,
 }
 
 fn kinds() -> &'static Mutex<HashMap<isize, Kind>> {
@@ -157,6 +158,14 @@ fn is_child(hwnd: HWND) -> bool {
 pub fn apply(hwnd: HWND) {
     unsafe {
         let class = class_name(hwnd);
+        dlog!(
+            "window {:#x} {class} style={:#x} ex={:#x} parent={:#x} {}",
+            hwnd.0 as isize,
+            GetWindowLongPtrW(hwnd, GWL_STYLE) as u32,
+            GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32,
+            GetParent(hwnd).map(|p| p.0 as isize).unwrap_or(0),
+            GetParent(hwnd).map(|p| class_name(p)).unwrap_or_default()
+        );
 
         // wxWidgets panels erase with their class background brush; darken it
         // once per class so every panel of that class comes up dark.
@@ -173,6 +182,10 @@ pub fn apply(hwnd: HWND) {
             // button-face colour, which our GetSysColor hook returns dark.
             "toolbarwindow32" => {
                 let _ = SetWindowTheme(hwnd, w!(""), w!(""));
+                kinds()
+                    .lock()
+                    .unwrap()
+                    .insert(hwnd.0 as isize, Kind::Toolbar);
                 repaint(hwnd);
             }
             // Status bars are painted entirely by us (see paint_status_bar):
@@ -183,13 +196,13 @@ pub fn apply(hwnd: HWND) {
                     .unwrap()
                     .insert(hwnd.0 as isize, Kind::StatusBar);
             }
-            // Tree connector lines in the border grey.
+            // Tree connector lines, quiet like VS Code's indent guides.
             "systreeview32" => {
                 let _ = SendMessageW(
                     hwnd,
                     TVM_SETLINECOLOR,
                     Some(WPARAM(0)),
-                    Some(LPARAM(BORDER.0 as isize)),
+                    Some(LPARAM(TREE_LINE.0 as isize)),
                 );
             }
             // List column headers: the dark "items view" theme Explorer uses.
@@ -211,6 +224,12 @@ pub fn apply(hwnd: HWND) {
 
         subclass(hwnd);
 
+        // Recolour icons the toolbar already has, on the toolbar's own thread.
+        if kind(hwnd) == Some(Kind::Toolbar) {
+            let _ = SendMessageW(hwnd, recolor_message(), Some(WPARAM(0)), Some(LPARAM(0)));
+            repaint(hwnd);
+        }
+
         // Repaint now so the border paint-over (WM_NCPAINT) and status-bar
         // painting take effect on windows that were already on screen.
         if is_child(hwnd) && (border_width(hwnd) > 0 || kind(hwnd) == Some(Kind::StatusBar)) {
@@ -227,7 +246,7 @@ pub fn apply(hwnd: HWND) {
                 hwnd,
                 EM_SETBKGNDCOLOR,
                 Some(WPARAM(0)),
-                Some(LPARAM(FIELD.0 as isize)),
+                Some(LPARAM(EDITOR.0 as isize)),
             );
             let mut cf = [0u8; CHARFORMAT2W_SIZE];
             put_u32(&mut cf, 0, CHARFORMAT2W_SIZE as u32);
@@ -260,7 +279,11 @@ unsafe fn subclass(hwnd: HWND) {
         return;
     }
     map.insert(key, orig);
-    SetWindowLongPtrW(hwnd, GWLP_WNDPROC, subclass_proc as WndProc as isize);
+    SetWindowLongPtrW(
+        hwnd,
+        GWLP_WNDPROC,
+        subclass_proc as WndProc as usize as isize,
+    );
 }
 
 unsafe fn call_orig(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -285,9 +308,27 @@ unsafe extern "system" fn subclass_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
-        // Recolour static labels (and plain panels/buttons) that are drawn with
-        // the parent's control-colour message.
-        WM_CTLCOLORSTATIC | WM_CTLCOLORDLG | WM_CTLCOLORBTN => {
+        // Static labels. Let the window answer first: wxWidgets hands back the
+        // background its label sits on (a notebook page's, a panel's). Keep
+        // that unless it is the default light one, and draw the text without
+        // a box of its own so it blends with whatever is behind it.
+        WM_CTLCOLORSTATIC => {
+            let hdc = HDC(wparam.0 as *mut c_void);
+            let result = call_orig(hwnd, msg, wparam, lparam);
+            let given = HBRUSH(result.0 as *mut c_void);
+            SetTextColor(hdc, COLORREF(lighten(GetTextColor(hdc).0)));
+            SetBkMode(hdc, TRANSPARENT);
+            if is_default_light(given) {
+                SetBkColor(hdc, PANEL);
+                return LRESULT(brush(PANEL).0 as isize);
+            }
+            if let Some(c) = solid_color(given) {
+                SetBkColor(hdc, COLORREF(c));
+            }
+            return result;
+        }
+        // Plain dialog backgrounds and button faces.
+        WM_CTLCOLORDLG | WM_CTLCOLORBTN => {
             let hdc = HDC(wparam.0 as *mut c_void);
             SetTextColor(hdc, TEXT);
             SetBkColor(hdc, PANEL);
@@ -295,20 +336,51 @@ unsafe extern "system" fn subclass_proc(
         }
         // Text boxes and list boxes. Let the window answer first: if it chose a
         // real colour of its own (e.g. a highlighted field) keep it; if it fell
-        // back to the default white, answer dark instead.
+        // back to the default white or wxWidgets' list colour, answer with the
+        // input colour, as VS Code draws its inputs.
         WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             let result = call_orig(hwnd, msg, wparam, lparam);
-            if is_default_light(HBRUSH(result.0 as *mut c_void)) {
+            let given = HBRUSH(result.0 as *mut c_void);
+            if is_default_light(given) || solid_color(given) == Some(EDITOR.0) {
                 let hdc = HDC(wparam.0 as *mut c_void);
                 SetTextColor(hdc, TEXT);
-                SetBkColor(hdc, FIELD);
-                return LRESULT(brush(FIELD).0 as isize);
+                SetBkColor(hdc, INPUT);
+                return LRESULT(brush(INPUT).0 as isize);
             }
+            return result;
+        }
+        // Popup menus: the VS Code menu colour behind every item, including
+        // the ones wxWidgets draws itself (see crate::themehooks).
+        WM_INITMENUPOPUP => {
+            let result = call_orig(hwnd, msg, wparam, lparam);
+            let info = MENUINFO {
+                cbSize: std::mem::size_of::<MENUINFO>() as u32,
+                fMask: MIM_BACKGROUND,
+                hbrBack: brush(MENU),
+                ..Default::default()
+            };
+            let _ = SetMenuInfo(HMENU(wparam.0 as *mut c_void), &info);
+            return result;
+        }
+        // The toolbar: recolour its icons, now and whenever it gets new ones.
+        _ if msg == recolor_message() && kind(hwnd) == Some(Kind::Toolbar) => {
+            icons::recolor_toolbar(hwnd);
+            return LRESULT(0);
+        }
+        icons::TB_SETIMAGELIST
+        | icons::TB_ADDBITMAP
+        | icons::TB_REPLACEBITMAP
+        | icons::TB_SETHOTIMAGELIST
+        | icons::TB_SETDISABLEDIMAGELIST
+            if kind(hwnd) == Some(Kind::Toolbar) =>
+        {
+            let result = call_orig(hwnd, msg, wparam, lparam);
+            icons::recolor_toolbar(hwnd);
             return result;
         }
         // Rich edit (the message log): always a dark background...
         EM_SETBKGNDCOLOR if is_rich_edit(hwnd) => {
-            return call_orig(hwnd, msg, WPARAM(0), LPARAM(FIELD.0 as isize));
+            return call_orig(hwnd, msg, WPARAM(0), LPARAM(EDITOR.0 as isize));
         }
         // ...and text colours made readable on it.
         EM_SETCHARFORMAT if lparam.0 != 0 && is_rich_edit(hwnd) => {
@@ -421,9 +493,25 @@ unsafe fn paint_border(hwnd: HWND) {
         bottom: wr.bottom - wr.top,
     };
     let _ = ExcludeClipRect(hdc, width, width, outer.right - width, outer.bottom - width);
-    FillRect(hdc, &outer, brush(FIELD));
-    let line = if kind(hwnd) == Some(Kind::Edit) && GetFocus() == hwnd {
-        BORDER_FOCUS
+    // Fill the ring with the control's own background, then outline it:
+    // inputs as VS Code outlines them (accent when focused), anything else
+    // with the quiet divider colour.
+    let class = class_name(hwnd).to_ascii_lowercase();
+    let is_input = kind(hwnd) == Some(Kind::Edit) || class == "combobox";
+    let is_content = ["syslistview32", "systreeview32", "listbox"].contains(&class.as_str())
+        || class.starts_with("richedit");
+    let ring = if is_input {
+        INPUT
+    } else if is_content {
+        EDITOR
+    } else {
+        PANEL
+    };
+    FillRect(hdc, &outer, brush(ring));
+    let line = if is_input && GetFocus() == hwnd {
+        FOCUS
+    } else if is_input {
+        INPUT_BORDER
     } else {
         BORDER
     };
@@ -451,7 +539,7 @@ unsafe fn paint_status_bar(hwnd: HWND, hdc: HDC) {
     let font = SendMessageW(hwnd, WM_GETFONT, Some(WPARAM(0)), Some(LPARAM(0)));
     let old_font = (font.0 != 0).then(|| SelectObject(hdc, HGDIOBJ(font.0 as *mut c_void)));
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, TEXT);
+    SetTextColor(hdc, TEXT_MUTED);
     let scale = |px: i32| px * GetDeviceCaps(Some(hdc), LOGPIXELSX).max(96) / 96;
 
     let parts = SendMessageW(hwnd, SB_GETPARTS, Some(WPARAM(0)), Some(LPARAM(0))).0;
@@ -547,6 +635,20 @@ unsafe fn repaint(hwnd: HWND) {
     );
 }
 
+/// The colour of a solid brush, if it is one.
+unsafe fn solid_color(b: HBRUSH) -> Option<u32> {
+    if b.is_invalid() {
+        return None;
+    }
+    let mut lb = LOGBRUSH::default();
+    let n = GetObjectW(
+        HGDIOBJ(b.0),
+        std::mem::size_of::<LOGBRUSH>() as i32,
+        Some(&mut lb as *mut _ as *mut c_void),
+    );
+    (n != 0 && lb.lbStyle == BS_SOLID).then_some(lb.lbColor.0)
+}
+
 /// Whether a control-colour brush is the default light one (or none at all):
 /// solid, light and nearly grey. A coloured brush means the window chose it.
 unsafe fn is_default_light(b: HBRUSH) -> bool {
@@ -599,7 +701,7 @@ fn darken_char_format(cf: &mut [u8]) {
         if let Some(c) = get_u32(cf, CF_BACK_COLOR) {
             let (r, g, b) = (c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff);
             if r.min(g).min(b) >= 0xc8 {
-                put_u32(cf, CF_BACK_COLOR, FIELD.0);
+                put_u32(cf, CF_BACK_COLOR, EDITOR.0);
             }
         }
     }
@@ -608,8 +710,9 @@ fn darken_char_format(cf: &mut [u8]) {
 
 /// Make a dark text colour readable on a dark background: mirror its HSL
 /// lightness (black -> light grey, navy -> light blue) and keep its hue.
-/// Colours that are already light are returned unchanged.
-fn lighten(c: u32) -> u32 {
+/// Colours that are already light are returned unchanged; the lightest result
+/// is the palette's text colour, so black text becomes exactly [`TEXT`].
+pub(crate) fn lighten(c: u32) -> u32 {
     let f = |v: u32| v as f32 / 255.0;
     let (r, g, b) = (f(c & 0xff), f((c >> 8) & 0xff), f((c >> 16) & 0xff));
     let (max, min) = (r.max(g).max(b), r.min(g).min(b));
@@ -631,7 +734,7 @@ fn lighten(c: u32) -> u32 {
         };
         (h, s)
     };
-    let l2 = (1.0 - l).clamp(0.6, 0.88);
+    let l2 = (1.0 - l).clamp(0.6, 0.75);
     let chroma = (1.0 - (2.0 * l2 - 1.0).abs()) * s;
     let x = chroma * (1.0 - (h.rem_euclid(2.0) - 1.0).abs());
     let m = l2 - chroma / 2.0;
@@ -688,14 +791,15 @@ unsafe fn draw_menu_bar(hwnd: HWND, lparam: LPARAM) {
     let um = &*(lparam.0 as *const UahMenu);
     let hdc = HDC(um.hdc as *mut c_void);
     if let Some(rc) = menu_bar_rect(hwnd) {
-        FillRect(hdc, &rc, brush(MENU_BG));
-        // Cover the light separator the system draws just below the bar.
+        FillRect(hdc, &rc, brush(PANEL));
+        // Cover the light separator the system draws just below the bar, so
+        // the menu bar and toolbar read as one header, as in VS Code.
         let line = RECT {
             top: rc.bottom,
             bottom: rc.bottom + 1,
             ..rc
         };
-        FillRect(hdc, &line, brush(MENU_LINE));
+        FillRect(hdc, &line, brush(PANEL));
     }
 }
 
@@ -707,11 +811,11 @@ unsafe fn draw_menu_item(hwnd: HWND, lparam: LPARAM) {
     let state = udmi.dis.item_state;
 
     let bg = if state & ODS_SELECTED != 0 {
-        MENU_PRESSED
+        PRESSED
     } else if state & ODS_HOTLIGHT != 0 {
-        MENU_HOT
+        MENUBAR_HOT
     } else {
-        MENU_BG
+        PANEL
     };
     FillRect(hdc, &rc, brush(bg));
 
@@ -773,11 +877,12 @@ mod tests {
 
     #[test]
     fn lighten_keeps_hue_and_skips_light_colours() {
-        assert_near(lighten(c(0, 0, 0)), c(224, 224, 224)); // black -> light grey
+        assert_near(lighten(c(0, 0, 0)), TEXT.0); // black -> the text colour
         assert_near(lighten(c(0, 0, 128)), c(128, 128, 255)); // navy -> light blue
         assert_near(lighten(c(0, 128, 0)), c(128, 255, 128)); // green -> light green
         assert_near(lighten(c(255, 255, 255)), c(255, 255, 255)); // already light
         assert_near(lighten(c(224, 224, 224)), c(224, 224, 224));
+        assert_near(lighten(c(0x80, 0x80, 0x80)), c(153, 153, 153)); // mid grey -> lifted
     }
 
     #[test]
@@ -790,7 +895,7 @@ mod tests {
         darken_char_format(&mut cf);
         assert_eq!(get_u32(&cf, CF_TEXT_COLOR), Some(TEXT.0));
         assert_eq!(get_u32(&cf, CF_EFFECTS), Some(0));
-        assert_eq!(get_u32(&cf, CF_BACK_COLOR), Some(FIELD.0));
+        assert_eq!(get_u32(&cf, CF_BACK_COLOR), Some(EDITOR.0));
     }
 
     #[test]
@@ -800,6 +905,6 @@ mod tests {
         put_u32(&mut cf, CF_MASK, CFM_COLOR | CFM_BACKCOLOR);
         put_u32(&mut cf, CF_TEXT_COLOR, c(0, 0, 0));
         darken_char_format(&mut cf);
-        assert_eq!(get_u32(&cf, CF_TEXT_COLOR), Some(c(224, 224, 224)));
+        assert_eq!(get_u32(&cf, CF_TEXT_COLOR), Some(TEXT.0));
     }
 }

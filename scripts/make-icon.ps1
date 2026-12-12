@@ -5,7 +5,8 @@
 
 .DESCRIPTION
     An original design (FileZilla's own logo is deliberately not used): an amber
-    crescent moon on a dark rounded tile. Every size is rendered directly at that
+    crescent moon on a dark tile perforated like a postage stamp, the outline of
+    FileZilla's own icon. Every size is rendered directly at that
     size with supersampled anti-aliasing, so the small sizes stay crisp, and the
     PNG and ICO files are written with nothing but .NET's built-in zlib. Output is
     deterministic; the .ico is committed, so this only needs re-running to change
@@ -24,13 +25,27 @@ using System.IO.Compression;
 
 public static class PatcherIcon
 {
-    // Signed distance (in unit coordinates) to a rounded square centred at
-    // (0.5, 0.5) with half-size h and corner radius r; negative inside.
-    static double RoundedSquare(double x, double y, double h, double r)
+    // Signed distance (in unit coordinates) to a square centred at (0.5, 0.5)
+    // with half-size h; negative inside.
+    static double Square(double x, double y, double h)
     {
-        double qx = Math.Abs(x - 0.5) - (h - r), qy = Math.Abs(y - 0.5) - (h - r);
-        double ox = Math.Max(qx, 0), oy = Math.Max(qy, 0);
-        return Math.Sqrt(ox * ox + oy * oy) + Math.Min(Math.Max(qx, qy), 0) - r;
+        return Math.Max(Math.Abs(x - 0.5), Math.Abs(y - 0.5)) - h;
+    }
+
+    // Distance to the nearest perforation edge (negative inside a hole): ten
+    // round bites centred on each edge of the square, corners included, as on
+    // a postage stamp (the shape of FileZilla's own icon).
+    static double Perforations(double x, double y, double h)
+    {
+        const int Steps = 9;
+        double r = 0.0332 * 2 * h, lo = 0.5 - h, best = double.MaxValue;
+        for (int k = 0; k <= Steps; k++)
+        {
+            double t = lo + k * 2 * h / Steps;
+            foreach (var (cx, cy) in new[] { (t, lo), (t, 1 - lo), (lo, t), (1 - lo, t) })
+                best = Math.Min(best, Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) - r);
+        }
+        return best;
     }
 
     static bool InCircle(double x, double y, double cx, double cy, double r)
@@ -47,13 +62,14 @@ public static class PatcherIcon
         bool star = InCircle(x, y, 0.75, 0.30, 0.05);
         if (moon || star) { R = 0xf5; G = 0xc5; B = 0x42; A = 1; return; }
 
-        double d = RoundedSquare(x, y, 0.46, 0.20);
-        if (d > 0) return;
-        // Tile: vertical gradient, with a slightly lighter rim so it reads on
-        // dark taskbars.
-        double t = Math.Clamp((y - 0.04) / 0.92, 0, 1);
+        const double H = 0.48;
+        double d = Square(x, y, H), p = Perforations(x, y, H);
+        if (d > 0 || p < 0) return;
+        // Tile: vertical gradient, with a slightly lighter rim (following the
+        // perforations) so it reads on dark taskbars.
+        double t = Math.Clamp((y - 0.02) / 0.96, 0, 1);
         double c = 0x3c + (0x1a - 0x3c) * t;
-        if (d > -0.03) c = Math.Max(c, 0x50);
+        if (d > -0.03 || p < 0.03) c = Math.Max(c, 0x50);
         R = G = B = c; A = 1;
     }
 

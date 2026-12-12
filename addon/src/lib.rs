@@ -16,14 +16,24 @@
 //!
 //! On load it starts one background thread that applies Windows dark-mode
 //! theming to FileZilla's windows (see [`theme`]) and keeps watching for windows
-//! opened later, such as dialogs and the Settings window. It only calls
-//! documented Windows theming APIs on the host process's own windows.
+//! opened later, such as dialogs and the Settings window. The colours follow
+//! VS Code's Dark 2026 theme (see [`palette`]). Everything it changes is in
+//! the memory of the FileZilla process it is loaded into: its own windows, and
+//! the import tables of its own modules (see [`syscolor`]).
+//!
+//! Setting the environment variable `FILEZILLA_DARKMODE_LOG=1` before starting
+//! FileZilla writes a diagnostic log to `%TEMP%\\filezilla-darkmode.log`
+//! (see [`log`]).
 
 mod chrome;
 mod edges;
+mod icons;
+mod log;
+mod palette;
 mod shim;
 mod syscolor;
 mod theme;
+mod themehooks;
 
 use std::ffi::c_void;
 use windows::core::BOOL;
@@ -56,11 +66,18 @@ pub unsafe extern "system" fn DllMain(
 /// Applies theming, then rescans periodically so late-created windows are
 /// themed too. Runs for the life of the process.
 unsafe extern "system" fn worker(_param: *mut c_void) -> u32 {
+    log::watch_crashes();
+    log::dlog!(
+        "filezilla-darkmode add-on {} loaded",
+        env!("CARGO_PKG_VERSION")
+    );
     // Put the process into dark app mode and redirect the system colors before
     // wxWidgets builds and paints its windows, so they come up dark from the
     // start with little or no flashing.
     theme::enable_app_dark_mode();
+    log::dlog!("dark app mode set");
     syscolor::install();
+    log::dlog!("system colours installed");
     let mut seen = theme::Seen::new();
     let mut passes: u32 = 0;
 

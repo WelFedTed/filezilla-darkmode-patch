@@ -6,6 +6,20 @@ so add a section here before releasing.
 
 ## Unreleased
 
+- New look, matching Visual Studio Code's "Dark 2026" theme: its colours, and
+  its flat style with thin outlines, a blue outline on the box you're typing
+  in, a blue line on the selected tab and a blue default button.
+- Toolbar icons are now single-colour greys, like VS Code's. Disabled toolbar
+  buttons (such as Synchronized browsing) no longer disappear.
+- More of FileZilla is dark: tab pages in dialogs such as Site Manager, group
+  boxes, drop-down lists, and menu items that have icons (their text used to
+  be invisible).
+- Labels no longer sit in dark boxes on top of lighter backgrounds.
+- The title bar matches the window on Windows 11.
+- The patcher's icon now has the perforated postage-stamp outline of
+  FileZilla's own icon.
+- For troubleshooting, setting `FILEZILLA_DARKMODE_LOG=1` before starting
+  FileZilla writes a diagnostic log to `%TEMP%\filezilla-darkmode.log`.
 - Borders are now dark too: the light outlines around text boxes, file lists,
   folder trees and the message log are gone, and so are the light lines under
   the toolbar and between panels.
