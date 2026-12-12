@@ -49,7 +49,7 @@ pub enum Command {
         #[arg(long, value_name = "PATH")]
         path: Option<PathBuf>,
     },
-    /// Show or choose the look FileZilla starts in (applies from its next start)
+    /// Show or choose the appearance FileZilla starts in (applies from its next start)
     Theme {
         /// auto follows Windows' app mode; leave out to show the current choice
         #[arg(value_enum)]

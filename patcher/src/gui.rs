@@ -1,7 +1,7 @@
 //! The patcher window: shows the detected FileZilla and its patch state, with
 //! buttons to install or remove dark mode, start FileZilla, pick another
 //! FileZilla folder (portable copies), check GitHub for a newer patcher, and
-//! update to it. A Look row chooses whether FileZilla starts dark, light, or
+//! update to it. An Appearance row chooses whether FileZilla starts dark, light, or
 //! following Windows' app mode (Auto).
 //!
 //! The window runs unelevated. A change to a folder it cannot write (FileZilla
@@ -170,7 +170,7 @@ impl PatcherWindow {
                     format!("Saved. FileZilla will {what} from now on.")
                 })
             }
-            Err(e) => Err(format!("Could not save the look: {e}")),
+            Err(e) => Err(format!("Could not save the appearance: {e}")),
         });
         cx.notify();
     }
@@ -445,7 +445,7 @@ impl Render for PatcherWindow {
             .flex()
             .gap_3()
             .items_center()
-            .child(div().w(px(150.)).text_color(rgb(MUTED)).child("Look"))
+            .child(div().w(px(150.)).text_color(rgb(MUTED)).child("Appearance"))
             .child(div().flex().gap_2().children(Look::ALL.map(|choice| {
                 let id = match choice {
                     Look::Auto => "look-auto",

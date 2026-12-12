@@ -7,7 +7,7 @@ so add a section here before releasing.
 ## Unreleased
 
 - Choose how FileZilla looks: **Auto**, **Light** or **Dark**, from the new
-  Look row in the patcher (or `filezilla-darkmode-patcher theme`). Auto follows
+  Appearance row in the patcher (or `filezilla-darkmode-patcher theme`). Auto follows
   Windows' light or dark app mode, and Light gives FileZilla its normal look
   without removing dark mode. The choice applies the next time FileZilla
   starts.

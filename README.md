@@ -23,7 +23,7 @@ existing FileZilla installation.
 - **Install dark mode** and **Remove dark mode** are both one click. While
   installed, FileZilla starts dark (menu bar, toolbar, panels, lists, dialogs,
   title bar). Removing it restores FileZilla's original files exactly.
-- **Look: Auto / Light / Dark** chooses how FileZilla starts. Auto follows
+- **Appearance: Auto / Light / Dark** chooses how FileZilla starts. Auto follows
   Windows' app mode (Settings > Personalisation > Colours > "Choose your app
   mode"); Light leaves FileZilla's normal look untouched without removing dark
   mode. The choice applies the next time FileZilla starts.
@@ -52,7 +52,7 @@ filezilla-darkmode-patcher status [--json]     show the detected FileZilla and p
 filezilla-darkmode-patcher patch [--force]     install the dark mode add-on
 filezilla-darkmode-patcher unpatch             remove it
 filezilla-darkmode-patcher update [--check]    update the patcher to the latest release
-filezilla-darkmode-patcher theme [auto|light|dark]  show or choose the look FileZilla starts in
+filezilla-darkmode-patcher theme [auto|light|dark]  show or choose the appearance FileZilla starts in
 filezilla-darkmode-patcher gui                 open the patcher window
 filezilla-darkmode-patcher --help
 ```

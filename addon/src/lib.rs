@@ -78,10 +78,10 @@ unsafe extern "system" fn worker(_param: *mut c_void) -> u32 {
     // is: no hooks, no theming. (The zlib calls still pass through, see shim.)
     let (choice, dark) = settings::use_dark();
     if !dark {
-        log::dlog!("look: {choice:?}, so light: leaving FileZilla as it is");
+        log::dlog!("appearance: {choice:?}, so light: leaving FileZilla as it is");
         return 0;
     }
-    log::dlog!("look: {choice:?}, so dark");
+    log::dlog!("appearance: {choice:?}, so dark");
     // Put the process into dark app mode and redirect the system colors before
     // wxWidgets builds and paints its windows, so they come up dark from the
     // start with little or no flashing.
