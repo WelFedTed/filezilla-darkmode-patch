@@ -4,6 +4,15 @@ What changed in each release, in plain terms. `scripts/release.ps1` publishes
 the section for the version being released as that release's notes on GitHub,
 so add a section here before releasing.
 
+## 0.1.6 — 2026-12-12
+
+- While FileZilla is open, the patcher offers **Close FileZilla**, so you can
+  install, update or remove dark mode without switching windows. It closes
+  FileZilla the same way its own close button does, so FileZilla can still
+  ask about queued transfers first.
+- The patcher window keeps one size: it can no longer be resized or
+  maximised.
+
 ## 0.1.5 — 2026-12-12
 
 - The patcher window has a new design. A status card at the top says whether
