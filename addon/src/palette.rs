@@ -72,5 +72,5 @@ pub const MENU_SEPARATOR: COLORREF = rgb(0x2a, 0x2b, 0x2c);
 pub const ICON_DARK: u8 = 0x5c;
 pub const ICON_LIGHT: u8 = 0xcc;
 /// The same for disabled toolbar buttons.
-pub const ICON_DISABLED_DARK: u8 = 0x34;
-pub const ICON_DISABLED_LIGHT: u8 = 0x58;
+pub const ICON_DISABLED_DARK: u8 = 0x3c;
+pub const ICON_DISABLED_LIGHT: u8 = 0x6a;

@@ -1,9 +1,11 @@
 //! Single-colour toolbar icons, in the spirit of VS Code's monochrome icons.
 //!
-//! FileZilla's toolbar icons are colourful PNGs from its icon theme. We redraw
-//! each one in place in greys, keeping its shading: the darkest parts of the
-//! original become [`ICON_DARK`], the lightest [`ICON_LIGHT`], with the original
-//! transparency untouched. Disabled buttons get their own, darker image list.
+//! FileZilla's toolbar icons are colourful PNGs from its icon theme. wxWidgets
+//! hands them to the toolbar as one strip bitmap, which we recolour just before
+//! the toolbar copies it (see [`crate::userhooks`]); image lists given to a
+//! toolbar are recoloured too. Each icon is redrawn in greys, keeping its
+//! shading: the darkest parts of the original become [`ICON_DARK`], the
+//! lightest [`ICON_LIGHT`], with the original transparency untouched. Disabled buttons get their own, darker image list.
 //! Without one, Windows draws disabled icons embossed in the 3D highlight and
 //! shadow colours, which in a dark theme makes them vanish.
 //!
@@ -22,8 +24,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, DestroyIcon, GetClassLongPtrW, GetIconInfo, SendMessageW, GCLP_HMODULE,
-    HICON, ICONINFO,
+    CreateIconIndirect, DestroyIcon, GetClassLongPtrW, GetClassNameW, GetIconInfo, SendMessageW,
+    GCLP_HMODULE, HICON, ICONINFO,
 };
 
 use crate::log::dlog;
@@ -185,6 +187,111 @@ unsafe fn read_pixels(hdc: HDC, bmp: HBITMAP, w: i32, h: i32) -> Option<Vec<u32>
         DIB_RGB_COLORS,
     );
     (lines == h).then_some(px)
+}
+
+/// TBADDBITMAP: `hinst` 0 means `id` is a bitmap handle.
+#[repr(C)]
+struct TbAddBitmap {
+    hinst: isize,
+    id: usize,
+}
+
+/// TBREPLACEBITMAP.
+#[repr(C)]
+struct TbReplaceBitmap {
+    hinst_old: isize,
+    id_old: usize,
+    hinst_new: isize,
+    id_new: usize,
+    buttons: i32,
+}
+
+/// Whether a message hands a toolbar new images.
+pub fn is_toolbar_image_message(msg: u32) -> bool {
+    matches!(
+        msg,
+        TB_ADDBITMAP
+            | TB_REPLACEBITMAP
+            | TB_SETIMAGELIST
+            | TB_SETHOTIMAGELIST
+            | TB_SETDISABLEDIMAGELIST
+    )
+}
+
+/// Whether a window is a common-controls toolbar.
+pub unsafe fn is_toolbar(hwnd: HWND) -> bool {
+    let mut buf = [0u16; 32];
+    let n = GetClassNameW(hwnd, &mut buf) as usize;
+    String::from_utf16_lossy(&buf[..n]).eq_ignore_ascii_case("ToolbarWindow32")
+}
+
+/// Recolour the images a toolbar message is about to hand over, before the
+/// toolbar takes its own copy of them: the strip bitmap of `TB_ADDBITMAP` /
+/// `TB_REPLACEBITMAP` (how wxWidgets gives its toolbar the icons), or the image
+/// list of `TB_SET*IMAGELIST`.
+pub unsafe fn before_toolbar_message(hwnd: HWND, msg: u32, lparam: LPARAM) {
+    match msg {
+        TB_ADDBITMAP => {
+            if let Some(add) = (lparam.0 as *const TbAddBitmap).as_ref() {
+                if add.hinst == 0 && add.id != 0 {
+                    recolor_bitmap(hwnd, HBITMAP(add.id as *mut c_void));
+                }
+            }
+        }
+        TB_REPLACEBITMAP => {
+            if let Some(rep) = (lparam.0 as *const TbReplaceBitmap).as_ref() {
+                if rep.hinst_new == 0 && rep.id_new != 0 {
+                    recolor_bitmap(hwnd, HBITMAP(rep.id_new as *mut c_void));
+                }
+            }
+        }
+        TB_SETIMAGELIST | TB_SETHOTIMAGELIST | TB_SETDISABLEDIMAGELIST if lparam.0 != 0 => {
+            if let Some(api) = Api::for_window(hwnd) {
+                let tone = if msg == TB_SETDISABLEDIMAGELIST {
+                    Tone::Disabled
+                } else {
+                    Tone::Normal
+                };
+                recolor_list(&api, lparam.0, tone);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Recolour a 32-bit bitmap with alpha in place. Bitmaps without alpha are left
+/// alone: their background is opaque, and greying it would show as squares.
+unsafe fn recolor_bitmap(hwnd: HWND, bmp: HBITMAP) {
+    let mut bm = BITMAP::default();
+    let ok = GetObjectW(
+        HGDIOBJ(bmp.0),
+        std::mem::size_of::<BITMAP>() as i32,
+        Some(&mut bm as *mut _ as *mut c_void),
+    ) != 0;
+    if !ok || bm.bmBitsPixel != 32 || bm.bmWidth <= 0 || bm.bmHeight <= 0 {
+        return;
+    }
+    let (w, h) = (bm.bmWidth, bm.bmHeight);
+    let hdc = GetDC(None);
+    if let Some(mut px) = read_pixels(hdc, bmp, w, h) {
+        if recolor_pixels(&mut px, &[], Tone::Normal) {
+            let info = dib_info(w, h);
+            SetDIBits(
+                Some(hdc),
+                bmp,
+                0,
+                h as u32,
+                px.as_ptr() as *const c_void,
+                &info,
+                DIB_RGB_COLORS,
+            );
+            dlog!(
+                "toolbar {:#x}: recoloured its {w}x{h} icon strip",
+                hwnd.0 as isize
+            );
+        }
+    }
+    ReleaseDC(None, hdc);
 }
 
 /// Recolour one image through an icon copy of it. Returns true if changed.

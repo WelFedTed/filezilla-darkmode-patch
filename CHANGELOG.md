@@ -11,11 +11,16 @@ so add a section here before releasing.
   in, a blue line on the selected tab and a blue default button.
 - Toolbar icons are now single-colour greys, like VS Code's. Disabled toolbar
   buttons (such as Synchronized browsing) no longer disappear.
-- More of FileZilla is dark: tab pages in dialogs such as Site Manager, group
-  boxes, drop-down lists, and menu items that have icons (their text used to
-  be invisible).
+- More of FileZilla is dark: dialogs such as About, Check for Updates and
+  Export settings, tab pages and the space around tabs (Site Manager,
+  Settings), group boxes and their frames, drop-down lists, and scroll bars.
+- Menu items no longer disappear after the mouse passes over them, and the
+  light line under the menu bar is gone.
 - Labels no longer sit in dark boxes on top of lighter backgrounds.
 - The title bar matches the window on Windows 11.
+- The patcher has a **Start FileZilla** button, so you can install dark mode
+  and try it from the same window. Its status (such as whether FileZilla is
+  running) now stays up to date while it is open.
 - The patcher's icon now has the perforated postage-stamp outline of
   FileZilla's own icon.
 - For troubleshooting, setting `FILEZILLA_DARKMODE_LOG=1` before starting

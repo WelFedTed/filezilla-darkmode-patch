@@ -34,6 +34,7 @@ mod shim;
 mod syscolor;
 mod theme;
 mod themehooks;
+mod userhooks;
 
 use std::ffi::c_void;
 use windows::core::BOOL;

@@ -23,6 +23,7 @@ existing FileZilla installation.
 - **Install dark mode** and **Remove dark mode** are both one click. While
   installed, FileZilla always starts dark (menu bar, toolbar, panels, lists,
   dialogs, title bar). Removing it restores FileZilla's original files exactly.
+  **Start FileZilla** opens it straight from the patcher to see the result.
 - The dark theme follows the colours and flat style of **Visual Studio Code's
   "Dark 2026"** theme: quiet one-pixel outlines, a blue accent on the focused
   box and selected tab, a blue default button, and single-colour toolbar icons.

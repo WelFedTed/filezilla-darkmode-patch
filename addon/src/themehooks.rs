@@ -15,8 +15,10 @@
 //!   - `DrawThemeText` / `Ex` draw the labels of tabs, check boxes, radio
 //!     buttons and group boxes in light text (see [`text_color`]);
 //!   - in FileZilla's modules only, `GetThemeColor` makes theme text colours
-//!     readable, and `GetThemeSysColor` / `GetThemeSysColorBrush` return the
-//!     same dark system colours as the GetSysColor hook.
+//!     readable and light fills and outlines dark, `GetThemeSysColor` /
+//!     `GetThemeSysColorBrush` return the same dark system colours as the
+//!     GetSysColor hook, and `GetCurrentThemeName` stops wxWidgets choosing
+//!     hard-coded white notebook pages (see [`hook_theme_name`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -58,6 +60,8 @@ type TextExFn = unsafe extern "system" fn(
 type ColorFn = unsafe extern "system" fn(isize, i32, i32, i32, *mut COLORREF) -> HRESULT;
 type SysColorFn = unsafe extern "system" fn(isize, i32) -> u32;
 type SysBrushFn = unsafe extern "system" fn(isize, i32) -> HBRUSH;
+type ThemeNameFn =
+    unsafe extern "system" fn(*mut u16, i32, *mut u16, i32, *mut u16, i32) -> HRESULT;
 
 /// DTBGOPTS (uxtheme.h).
 #[repr(C)]
@@ -87,6 +91,7 @@ static TEXT_EX: AtomicUsize = AtomicUsize::new(0);
 static COLOR: AtomicUsize = AtomicUsize::new(0);
 static SYS_COLOR: AtomicUsize = AtomicUsize::new(0);
 static SYS_BRUSH: AtomicUsize = AtomicUsize::new(0);
+static THEME_NAME: AtomicUsize = AtomicUsize::new(0);
 
 /// Theme classes we draw parts of.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -144,6 +149,9 @@ const MPI_DISABLEDHOT: i32 = 4;
 // Theme colour properties (vssym32.h).
 const TMT_BORDERCOLOR: i32 = 3801;
 const TMT_TEXTCOLOR: i32 = 3803;
+const TMT_FILLCOLOR: i32 = 3802;
+const TMT_FILLCOLORHINT: i32 = 3821;
+const TMT_BORDERCOLORHINT: i32 = 3822;
 
 /// Theme handle -> (class, class list as opened, for the log).
 fn themes() -> &'static Mutex<HashMap<isize, (Class, String)>> {
@@ -178,6 +186,7 @@ pub unsafe fn resolve_reals() -> bool {
     set(&COLOR, GetProcAddress(ux, s!("GetThemeColor")));
     set(&SYS_COLOR, GetProcAddress(ux, s!("GetThemeSysColor")));
     set(&SYS_BRUSH, GetProcAddress(ux, s!("GetThemeSysColorBrush")));
+    set(&THEME_NAME, GetProcAddress(ux, s!("GetCurrentThemeName")));
     // Last: its being set is what marks the others as resolved.
     set(&DRAW, GetProcAddress(ux, s!("DrawThemeBackground")));
     DRAW.load(Ordering::Relaxed) != 0
@@ -199,16 +208,19 @@ pub fn replacement(name: &str, app: bool) -> Option<usize> {
         "GetThemeColor" if app => (&COLOR, hook_color as ColorFn as usize),
         "GetThemeSysColor" if app => (&SYS_COLOR, hook_sys_color as SysColorFn as usize),
         "GetThemeSysColorBrush" if app => (&SYS_BRUSH, hook_sys_brush as SysBrushFn as usize),
+        "GetCurrentThemeName" if app => (&THEME_NAME, hook_theme_name as ThemeNameFn as usize),
         _ => return None,
     };
     (real.load(Ordering::Relaxed) != 0).then_some(hook)
 }
 
-/// The class of a theme class list: its first entry, without any
-/// "SubApp::" prefix ("DarkMode_Explorer::Tab;Tab" -> Tab).
+/// The class of a theme class list: its first entry, without any "SubApp::"
+/// prefix or "-Variant" suffix ("DarkMode_Explorer::Tab;Tab" -> Tab,
+/// "Button-OK;Button" -> Button, as the common controls open push buttons).
 fn parse_class(list: &str) -> Class {
     let first = list.split(';').next().unwrap_or("");
     let name = first.rsplit("::").next().unwrap_or("").trim();
+    let name = name.split('-').next().unwrap_or("");
     match name.to_ascii_uppercase().as_str() {
         "TAB" => Class::Tab,
         "EDIT" => Class::Edit,
@@ -749,7 +761,7 @@ unsafe extern "system" fn hook_text_ex(
 const DTT_PLAIN_FLAGS: u32 = 0x1 | 0x2 | 0x4 | 0x2000;
 
 /// Theme colours wxWidgets reads: menu text in the palette's text colours,
-/// any other dark text made light, light outlines made dark.
+/// any other dark text made light, light outlines and fills made dark.
 unsafe extern "system" fn hook_color(
     theme: isize,
     part: i32,
@@ -775,7 +787,13 @@ unsafe extern "system" fn hook_color(
             }
         }
         TMT_TEXTCOLOR => crate::chrome::lighten(c),
-        TMT_BORDERCOLOR if luminance(c) > 0.5 => BORDER.0,
+        TMT_BORDERCOLOR | TMT_BORDERCOLORHINT if luminance(c) > 0.5 => BORDER.0,
+        // wxWidgets paints a notebook (around and between its tabs, and its
+        // pages) in the tab body's fill colour, which is light.
+        TMT_FILLCOLOR | TMT_FILLCOLORHINT if luminance(c) > 0.5 => match class {
+            Some(Class::Edit | Class::ComboBox) => INPUT.0,
+            _ => PANEL.0,
+        },
         _ => c,
     };
     if mapped != c {
@@ -806,6 +824,31 @@ unsafe extern "system" fn hook_sys_brush(theme: isize, index: i32) -> HBRUSH {
     real(theme, index)
 }
 
+/// wxWidgets hard-codes white notebook pages when the theme's colour scheme is
+/// Aero's "NormalColor" (Windows 10 and 11 report that): report another
+/// scheme name to FileZilla's modules, so the pages take the theme's (dark)
+/// fill colour instead. The theme file name is left as it is.
+unsafe extern "system" fn hook_theme_name(
+    file: *mut u16,
+    file_len: i32,
+    color: *mut u16,
+    color_len: i32,
+    size: *mut u16,
+    size_len: i32,
+) -> HRESULT {
+    let real: ThemeNameFn = std::mem::transmute(THEME_NAME.load(Ordering::Relaxed));
+    let hr = real(file, file_len, color, color_len, size, size_len);
+    if hr.is_ok() && !color.is_null() && color_len > 0 {
+        let given = PCWSTR(color).to_string().unwrap_or_default();
+        let dark: Vec<u16> = "DarkColor".encode_utf16().collect();
+        if given == "NormalColor" && dark.len() < color_len as usize {
+            std::ptr::copy_nonoverlapping(dark.as_ptr(), color, dark.len());
+            *color.add(dark.len()) = 0;
+        }
+    }
+    hr
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -819,6 +862,8 @@ mod tests {
         assert_eq!(parse_class("menu"), Class::Menu);
         assert_eq!(parse_class("Combobox"), Class::ComboBox);
         assert_eq!(parse_class("ListView"), Class::Other);
+        assert_eq!(parse_class("Button-OK;Button"), Class::Button);
+        assert_eq!(parse_class("Explorer::ListView;Tab"), Class::Other);
         assert_eq!(parse_class(""), Class::Other);
     }
 

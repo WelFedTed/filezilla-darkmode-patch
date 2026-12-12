@@ -17,14 +17,19 @@
 
 use std::collections::HashSet;
 use std::ffi::c_void;
+use std::sync::OnceLock;
 use windows::core::{w, BOOL, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, TRUE, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+use windows::Win32::Graphics::Gdi::{
+    RedrawWindow, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
+};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Controls::SetWindowTheme;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GetWindowThreadProcessId, SendMessageW, WM_THEMECHANGED,
+    EnumChildWindows, EnumWindows, GetClassNameW, GetWindowThreadProcessId, SendMessageW,
+    WM_THEMECHANGED,
 };
 
 // Two spellings of the DWM "dark title bar" attribute: 20 on Windows 10 20H1
@@ -69,8 +74,37 @@ pub fn enable_app_dark_mode() {
 }
 
 /// Apply the dark control theme to one window and ask it to repaint.
+/// uxtheme's `AllowDarkModeForWindow` (export ordinal 133): lets a window's
+/// own scroll bars follow the dark app mode.
+type AllowDarkModeForWindowFn = unsafe extern "system" fn(HWND, BOOL) -> BOOL;
+
+fn allow_dark_for_window(hwnd: HWND) {
+    static FN: OnceLock<usize> = OnceLock::new();
+    let f = *FN.get_or_init(|| unsafe {
+        LoadLibraryW(w!("uxtheme.dll"))
+            .ok()
+            .and_then(|ux| GetProcAddress(ux, PCSTR(133 as *const u8)))
+            .map_or(0, |p| p as usize)
+    });
+    if f != 0 {
+        unsafe {
+            let allow: AllowDarkModeForWindowFn = std::mem::transmute(f);
+            let _ = allow(hwnd, TRUE);
+        }
+    }
+}
+
+/// A popup menu's own window. Windows draws it from the menu's theme; touching
+/// its window theme makes every item that repaints (on hover) come out blank.
+fn is_menu_window(hwnd: HWND) -> bool {
+    let mut buf = [0u16; 16];
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    String::from_utf16_lossy(&buf[..n]) == "#32768"
+}
+
 fn theme_one(hwnd: HWND) {
     unsafe {
+        allow_dark_for_window(hwnd);
         let _ = SetWindowTheme(hwnd, w!("DarkMode_Explorer"), PCWSTR::null());
         let _ = SendMessageW(hwnd, WM_THEMECHANGED, Some(WPARAM(0)), Some(LPARAM(0)));
     }
@@ -103,7 +137,11 @@ fn dark_titlebar(hwnd: HWND) {
 
 /// Theme a top-level window and every descendant control not yet seen.
 fn theme_tree(hwnd: HWND, seen: &mut Seen) {
-    if seen.insert(hwnd.0 as isize) {
+    if is_menu_window(hwnd) {
+        return;
+    }
+    let new = seen.insert(hwnd.0 as isize);
+    if new {
         dark_titlebar(hwnd);
         theme_one(hwnd);
         crate::chrome::apply(hwnd);
@@ -114,6 +152,16 @@ fn theme_tree(hwnd: HWND, seen: &mut Seen) {
             Some(enum_child_proc),
             LPARAM(seen as *mut _ as isize),
         );
+        // A dialog may have painted itself (light) before we got to it: paint
+        // the whole window again now that it and its controls are dark.
+        if new {
+            let _ = RedrawWindow(
+                Some(hwnd),
+                None,
+                None,
+                RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN,
+            );
+        }
     }
 }
 

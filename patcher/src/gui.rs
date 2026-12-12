@@ -1,6 +1,6 @@
 //! The patcher window: shows the detected FileZilla and its patch state, with
-//! buttons to install or remove dark mode, pick another FileZilla folder
-//! (portable copies), and update the patcher.
+//! buttons to install or remove dark mode, start FileZilla, pick another
+//! FileZilla folder (portable copies), and update the patcher.
 //!
 //! The window runs unelevated. A change to a folder it cannot write (FileZilla
 //! under Program Files) is handed to an elevated helper through the UAC prompt;
@@ -16,6 +16,7 @@ use gpui::{
 };
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 const GREEN: u32 = 0x4ec9b0;
 const RED: u32 = 0xff8080;
@@ -73,7 +74,7 @@ fn perform(action: Action, dir: &Path) -> Result<String, String> {
     let install = engine::locate(Some(dir)).map_err(|e| e.to_string())?;
     let list = CompatList::embedded();
     let done = match action {
-        Action::Patch { .. } => "Dark mode installed. Start FileZilla to see it.",
+        Action::Patch { .. } => "Dark mode installed. Click Start FileZilla to see it.",
         Action::Unpatch => "Dark mode removed. FileZilla is back to its original files.",
     };
     let result = match action {
@@ -134,6 +135,51 @@ impl PatcherWindow {
                 this.message = Some(outcome);
                 this.status = load_status(Some(&dir));
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Start FileZilla from the folder shown, as the user running this window
+    /// (not elevated), so it can be tried straight after patching.
+    fn launch(&mut self, cx: &mut Context<Self>) {
+        let Ok(st) = &self.status else { return };
+        if self.busy.is_some() {
+            return;
+        }
+        self.message = Some(
+            std::process::Command::new(&st.exe)
+                .current_dir(&st.dir)
+                .spawn()
+                .map(|_| "FileZilla started.".to_string())
+                .map_err(|e| format!("Could not start FileZilla: {e}")),
+        );
+        cx.notify();
+    }
+
+    /// Keep the status current (FileZilla started or closed, a change made from
+    /// a terminal) by reading it again every couple of seconds while idle.
+    fn watch_status(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let Ok(dir) = this.update(cx, |this, _| match (&this.status, this.busy) {
+                (Ok(st), None) => Some(st.dir.clone()),
+                _ => None,
+            }) else {
+                return; // the window is gone
+            };
+            let Some(dir) = dir else { continue };
+            let fresh = cx
+                .background_executor()
+                .spawn(async move { load_status(Some(&dir)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // Only if nothing started meanwhile and the folder is the same.
+                let same = matches!((&this.status, &fresh), (Ok(a), Ok(b)) if a.dir == b.dir);
+                if this.busy.is_none() && same {
+                    this.status = fresh;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -219,7 +265,7 @@ impl PatcherWindow {
         if let Some(text) = self.busy {
             return div().text_color(rgb(MUTED)).child(text);
         }
-        let mut bar = div().flex().gap_3();
+        let mut bar = div().flex().flex_wrap().gap_3();
 
         if let Ok(st) = &self.status {
             let tested = st.compat == "tested";
@@ -241,6 +287,14 @@ impl PatcherWindow {
                 bar = bar.child(button("unpatch", "Remove dark mode", false).on_click(
                     cx.listener(|this, _: &ClickEvent, _, cx| this.start(Action::Unpatch, cx)),
                 ));
+            }
+            if !st.running {
+                // The main action once dark mode is in place and up to date.
+                let ready = st.patched && !st.outdated;
+                bar = bar.child(
+                    button("launch", "Start FileZilla", ready)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.launch(cx))),
+                );
             }
         }
         bar = bar.child(
@@ -350,11 +404,14 @@ pub fn run() {
                 ..Default::default()
             },
             move |_, cx| {
-                cx.new(|_| PatcherWindow {
-                    status,
-                    update,
-                    busy: None,
-                    message: None,
+                cx.new(|cx| {
+                    PatcherWindow::watch_status(cx);
+                    PatcherWindow {
+                        status,
+                        update,
+                        busy: None,
+                        message: None,
+                    }
                 })
             },
         )

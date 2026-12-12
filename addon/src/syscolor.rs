@@ -16,7 +16,8 @@
 //! The same walk also points `DrawEdge` imports at the dark version in
 //! [`crate::edges`], for the classic 3D edges user32 colours internally, and
 //! (in FileZilla's own modules and the common controls only) the theme-API
-//! imports at [`crate::themehooks`].
+//! imports at [`crate::themehooks`]. In FileZilla's own modules it also
+//! points class registration and `SendMessageW` at [`crate::userhooks`].
 //!
 //! This only ever rewrites import-table slots in the process this DLL is loaded
 //! into, and only for these drawing calls; it changes nothing on disk and
@@ -168,6 +169,7 @@ unsafe fn resolve_reals() -> bool {
     // parts simply stay as they are.
     let _ = crate::edges::resolve_real();
     let _ = crate::themehooks::resolve_reals();
+    crate::userhooks::resolve_reals();
     true
 }
 
@@ -242,13 +244,29 @@ enum Scope {
     Skip,
 }
 
+/// This add-on's own module, whatever its file is called.
+fn own_module() -> HMODULE {
+    use windows::Win32::System::LibraryLoader::{
+        GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    };
+    let mut module = HMODULE::default();
+    let flags =
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    let here = own_module as *const () as *const u16;
+    unsafe {
+        let _ = GetModuleHandleExW(flags, windows::core::PCWSTR(here), &mut module);
+    }
+    module
+}
+
 /// Classify a loaded module by its file path.
 unsafe fn scope_of(module: HMODULE, windows_dir: &str) -> (Scope, String) {
     let mut buf = [0u16; 520];
     let n = GetModuleFileNameW(Some(module), &mut buf) as usize;
     let path = String::from_utf16_lossy(&buf[..n]).to_ascii_lowercase();
     let file = path.rsplit('\\').next().unwrap_or("").to_string();
-    let scope = if file == "uxtheme.dll" || file == "filezilla_darkmode.dll" {
+    let scope = if file == "uxtheme.dll" || module == own_module() {
         Scope::Skip
     } else if file == "comctl32.dll" {
         Scope::CommonControls
@@ -268,7 +286,8 @@ fn replacement(name: &str, scope: Scope) -> Option<usize> {
         "GetSysColorBrush" => Some(hook_get_sys_color_brush as GetSysColorBrushFn as usize),
         "DrawEdge" => Some(crate::edges::hook_draw_edge as crate::edges::DrawEdgeFn as usize),
         _ => match scope {
-            Scope::App => crate::themehooks::replacement(name, true),
+            Scope::App => crate::userhooks::replacement(name)
+                .or_else(|| crate::themehooks::replacement(name, true)),
             Scope::CommonControls => crate::themehooks::replacement(name, false),
             Scope::System | Scope::Skip => None,
         },

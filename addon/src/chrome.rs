@@ -32,10 +32,11 @@ use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateSolidBrush, DrawTextW, EndPaint, ExcludeClipRect, FillRect, FrameRect,
-    GetDeviceCaps, GetObjectW, GetTextColor, GetWindowDC, InvalidateRect, RedrawWindow, ReleaseDC,
-    SelectObject, SetBkColor, SetBkMode, SetTextColor, BS_SOLID, DT_CENTER, DT_END_ELLIPSIS,
-    DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HGDIOBJ, LOGBRUSH,
-    LOGPIXELSX, PAINTSTRUCT, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, TRANSPARENT,
+    GetDeviceCaps, GetObjectW, GetTextColor, GetWindowDC, InvalidateRect, MapWindowPoints,
+    RedrawWindow, ReleaseDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, BS_SOLID,
+    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH,
+    HDC, HGDIOBJ, LOGBRUSH, LOGPIXELSX, PAINTSTRUCT, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
+    TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{SetWindowTheme, DRAWITEMSTRUCT, ODA_DRAWENTIRE};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
@@ -47,8 +48,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MENUBARINFO, MENUINFO, MENUITEMINFOW, MIIM_STRING, MIM_BACKGROUND, OBJECT_IDENTIFIER,
     SM_CXBORDER, SM_CXEDGE, WM_CTLCOLORBTN, WM_CTLCOLORDLG, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
     WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT, WM_INITMENUPOPUP, WM_KILLFOCUS,
-    WM_NCDESTROY, WM_NCPAINT, WM_PAINT, WM_PRINTCLIENT, WM_SETFOCUS, WM_SIZE, WS_BORDER,
-    WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE,
+    WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT, WM_PAINT, WM_PRINTCLIENT, WM_SETFOCUS, WM_SIZE,
+    WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE,
 };
 
 use crate::icons;
@@ -374,6 +375,7 @@ unsafe extern "system" fn subclass_proc(
         | icons::TB_SETDISABLEDIMAGELIST
             if kind(hwnd) == Some(Kind::Toolbar) =>
         {
+            icons::before_toolbar_message(hwnd, msg, lparam);
             let result = call_orig(hwnd, msg, wparam, lparam);
             icons::recolor_toolbar(hwnd);
             return result;
@@ -421,6 +423,13 @@ unsafe extern "system" fn subclass_proc(
         SB_SETTEXTW | SB_SETPARTS | WM_SIZE if kind(hwnd) == Some(Kind::StatusBar) => {
             let result = call_orig(hwnd, msg, wparam, lparam);
             let _ = InvalidateRect(Some(hwnd), None, false);
+            return result;
+        }
+        // Windows draws a light line under the menu bar as part of the frame,
+        // after the menu bar itself: paint it over each time.
+        WM_NCPAINT | WM_NCACTIVATE if !is_child(hwnd) => {
+            let result = call_orig(hwnd, msg, wparam, lparam);
+            paint_menu_bar_line(hwnd);
             return result;
         }
         WM_UAHDRAWMENU if !is_child(hwnd) => {
@@ -800,6 +809,40 @@ unsafe fn draw_menu_bar(hwnd: HWND, lparam: LPARAM) {
             ..rc
         };
         FillRect(hdc, &line, brush(PANEL));
+    }
+}
+
+/// Cover the one-pixel line between the menu bar and the client area.
+unsafe fn paint_menu_bar_line(hwnd: HWND) {
+    if GetMenu(hwnd).is_invalid() {
+        return;
+    }
+    let mut client = RECT::default();
+    let mut window = RECT::default();
+    if GetClientRect(hwnd, &mut client).is_err() || GetWindowRect(hwnd, &mut window).is_err() {
+        return;
+    }
+    let mut corners = [
+        windows::Win32::Foundation::POINT {
+            x: client.left,
+            y: client.top,
+        },
+        windows::Win32::Foundation::POINT {
+            x: client.right,
+            y: client.bottom,
+        },
+    ];
+    MapWindowPoints(Some(hwnd), None, &mut corners);
+    let line = RECT {
+        left: corners[0].x - window.left,
+        right: corners[1].x - window.left,
+        top: corners[0].y - window.top - 1,
+        bottom: corners[0].y - window.top,
+    };
+    let hdc = GetWindowDC(Some(hwnd));
+    if !hdc.is_invalid() {
+        FillRect(hdc, &line, brush(PANEL));
+        ReleaseDC(Some(hwnd), hdc);
     }
 }
 
