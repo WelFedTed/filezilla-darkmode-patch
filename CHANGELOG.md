@@ -4,7 +4,7 @@ What changed in each release, in plain terms. `scripts/release.ps1` publishes
 the section for the version being released as that release's notes on GitHub,
 so add a section here before releasing.
 
-## Unreleased
+## 0.1.9 — 2026-12-13
 
 - **Remove dark mode** and **Update dark mode** are safe after FileZilla itself
   has been updated: they keep FileZilla's new zlib1.dll instead of putting
