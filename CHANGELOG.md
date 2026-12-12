@@ -4,6 +4,19 @@ What changed in each release, in plain terms. `scripts/release.ps1` publishes
 the section for the version being released as that release's notes on GitHub,
 so add a section here before releasing.
 
+## 0.1.5 — 2026-12-12
+
+- The patcher window has a new design. A status card at the top says whether
+  dark mode is installed and offers the one thing to do next: install it,
+  update it, or start FileZilla. Before installing on a FileZilla version
+  that hasn't been tested, an amber warning explains what that means.
+- Below it, the FileZilla folder (with **Change…** for portable copies), its
+  version, the add-on and whether FileZilla is running are listed together,
+  and Appearance is a three-way Auto / Light / Dark switch.
+- While the patcher works, the card says what it's doing and shows a moving
+  bar. A newer patcher shows as a banner across the top, and **Remove dark
+  mode** and **Check for updates** sit at the bottom.
+
 ## 0.1.4 — 2026-12-12
 
 - Choose how FileZilla looks: **Auto**, **Light** or **Dark**, from the new
