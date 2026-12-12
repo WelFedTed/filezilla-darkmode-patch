@@ -1,6 +1,7 @@
 //! The patcher window: shows the detected FileZilla and its patch state, with
 //! buttons to install or remove dark mode, start FileZilla, pick another
-//! FileZilla folder (portable copies), and update the patcher.
+//! FileZilla folder (portable copies), check GitHub for a newer patcher, and
+//! update to it.
 //!
 //! The window runs unelevated. A change to a folder it cannot write (FileZilla
 //! under Program Files) is handed to an elevated helper through the UAC prompt;
@@ -185,6 +186,45 @@ impl PatcherWindow {
         .detach();
     }
 
+    /// Ask GitHub whether a newer patcher has been released. If so, the
+    /// "Update patcher" button appears; the new patcher also brings the newest
+    /// dark mode, which it then offers to install.
+    fn check_updates(&mut self, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        self.busy = Some("Checking GitHub for a newer patcher...");
+        self.message = None;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { update::check().map_err(|e| e.to_string()) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = None;
+                this.message = Some(match result {
+                    Ok(Some(avail)) => {
+                        let text = format!(
+                            "Patcher {} is available. Click Update patcher to install it.",
+                            avail.version
+                        );
+                        this.update = Some(avail);
+                        Ok(text)
+                    }
+                    Ok(None) => Ok(format!(
+                        "You have the latest patcher (v{}).",
+                        engine::PATCHER_VERSION
+                    )),
+                    Err(e) => Err(format!("Could not check for updates: {e}")),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn start_update(&mut self, cx: &mut Context<Self>) {
         let Some(avail) = self.update.clone() else {
             return;
@@ -305,6 +345,11 @@ impl PatcherWindow {
             bar = bar.child(
                 button("update", format!("Update patcher to {}", u.version), true)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.start_update(cx))),
+            );
+        } else {
+            bar = bar.child(
+                button("check-updates", "Check for updates", false)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.check_updates(cx))),
             );
         }
         bar

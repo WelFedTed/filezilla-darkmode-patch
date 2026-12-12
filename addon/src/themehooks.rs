@@ -153,14 +153,51 @@ const TMT_FILLCOLOR: i32 = 3802;
 const TMT_FILLCOLORHINT: i32 = 3821;
 const TMT_BORDERCOLORHINT: i32 = 3822;
 
-/// Theme handle -> (class, class list as opened, for the log).
-fn themes() -> &'static Mutex<HashMap<isize, (Class, String)>> {
-    static T: OnceLock<Mutex<HashMap<isize, (Class, String)>>> = OnceLock::new();
+/// What we know of one open theme handle.
+struct Opened {
+    class: Class,
+    /// The class list as opened, for the log.
+    list: String,
+    /// How many opens we have seen not yet closed. Windows hands back the same
+    /// handle when one window opens the same class twice (wxWidgets briefly
+    /// opens the tab control's own "TAB" theme to read a colour), so a close
+    /// only ends the handle once every open is closed.
+    opens: u32,
+}
+
+type ThemeMap = HashMap<isize, Opened>;
+
+/// Theme handle -> what was opened.
+fn themes() -> &'static Mutex<ThemeMap> {
+    static T: OnceLock<Mutex<ThemeMap>> = OnceLock::new();
     T.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn class_of(theme: isize) -> Option<(Class, String)> {
-    themes().lock().unwrap().get(&theme).cloned()
+    themes()
+        .lock()
+        .unwrap()
+        .get(&theme)
+        .map(|o| (o.class, o.list.clone()))
+}
+
+fn note_open(map: &mut ThemeMap, theme: isize, list: String) {
+    map.entry(theme)
+        .and_modify(|o| o.opens += 1)
+        .or_insert_with(|| Opened {
+            class: parse_class(&list),
+            list,
+            opens: 1,
+        });
+}
+
+fn note_close(map: &mut ThemeMap, theme: isize) {
+    if let Some(o) = map.get_mut(&theme) {
+        o.opens -= 1;
+        if o.opens == 0 {
+            map.remove(&theme);
+        }
+    }
 }
 
 /// Resolve the real uxtheme functions once. Returns false without uxtheme.
@@ -237,10 +274,7 @@ unsafe fn record(theme: isize, classes: PCWSTR) {
         return;
     }
     let list = classes.to_string().unwrap_or_default();
-    themes()
-        .lock()
-        .unwrap()
-        .insert(theme, (parse_class(&list), list));
+    note_open(&mut themes().lock().unwrap(), theme, list);
 }
 
 unsafe extern "system" fn hook_open(hwnd: HWND, classes: PCWSTR) -> isize {
@@ -265,7 +299,7 @@ unsafe extern "system" fn hook_open_dpi(hwnd: HWND, classes: PCWSTR, dpi: u32) -
 }
 
 unsafe extern "system" fn hook_close(theme: isize) -> HRESULT {
-    themes().lock().unwrap().remove(&theme);
+    note_close(&mut themes().lock().unwrap(), theme);
     let real: CloseFn = std::mem::transmute(CLOSE.load(Ordering::Relaxed));
     real(theme)
 }
@@ -854,6 +888,19 @@ unsafe extern "system" fn hook_theme_name(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_theme_handle_opened_twice_survives_one_close() {
+        let mut map = ThemeMap::new();
+        note_open(&mut map, 7, "Tab".into());
+        note_open(&mut map, 7, "TAB".into());
+        note_close(&mut map, 7);
+        assert_eq!(map.get(&7).map(|o| o.class), Some(Class::Tab));
+        note_close(&mut map, 7);
+        assert!(map.get(&7).is_none());
+        // A close of a handle we never saw opened is ignored.
+        note_close(&mut map, 9);
+    }
 
     #[test]
     fn theme_class_lists_are_parsed() {

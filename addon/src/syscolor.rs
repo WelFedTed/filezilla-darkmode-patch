@@ -398,7 +398,10 @@ impl Image {
                 if let Ok(name) = CStr::from_ptr(name_ptr).to_str() {
                     if let Some(repl) = replacement(name, scope) {
                         let slot = self.base.offset(slots + i * 8) as *mut usize;
-                        if write_slot(slot, repl) {
+                        let original = *slot;
+                        if original != repl && !crate::userhooks::accept_original(name, original) {
+                            crate::log::dlog!("left {name} in {file}: bound elsewhere");
+                        } else if write_slot(slot, repl) {
                             crate::log::dlog!("hooked {name} in {file}");
                         }
                     }

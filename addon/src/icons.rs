@@ -13,7 +13,9 @@
 //! a disabled one that is already dim), so this can run again whenever the
 //! toolbar is given new images.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::{Mutex, OnceLock};
 
 use windows::core::s;
 use windows::Win32::Foundation::HMODULE;
@@ -143,6 +145,59 @@ pub unsafe fn recolor_toolbar(hwnd: HWND) {
     }
 }
 
+/// The image lists toolbars were last given: (toolbar, which list) -> list.
+/// FileZilla hands its toolbar empty image lists and only then adds the icons,
+/// so recolouring a list when it is handed over is not enough: each icon is
+/// recoloured as it is added (see [`crate::userhooks`]).
+fn toolbar_lists() -> &'static Mutex<HashMap<(isize, u32), List>> {
+    static L: OnceLock<Mutex<HashMap<(isize, u32), List>>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Images `first..` of an image list were just added or replaced (`only_one`:
+/// just `first`). If the list belongs to a toolbar, recolour them.
+pub unsafe fn after_list_change(list: List, first: i32, only_one: bool) {
+    if list == 0 || first < 0 {
+        return;
+    }
+    let owner = toolbar_lists()
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, &l)| l == list)
+        .map(|(&key, _)| key);
+    let Some((hwnd, msg)) = owner else {
+        return;
+    };
+    let Some(api) = Api::for_window(HWND(hwnd as *mut c_void)) else {
+        return;
+    };
+    let tone = if msg == TB_SETDISABLEDIMAGELIST {
+        Tone::Disabled
+    } else {
+        Tone::Normal
+    };
+    let end = if only_one {
+        first + 1
+    } else {
+        (api.count)(list)
+    };
+    let hdc = GetDC(None);
+    let mut changed = 0;
+    for i in first..end {
+        if recolor_image(&api, hdc, list, i, tone) {
+            changed += 1;
+        }
+    }
+    ReleaseDC(None, hdc);
+    if changed > 0 {
+        static LOGGED: [OnceLock<()>; 2] = [OnceLock::new(), OnceLock::new()];
+        LOGGED[tone as usize].get_or_init(|| {
+            dlog!("toolbar {hwnd:#x}: recolouring icons as they are added ({tone:?})")
+        });
+    }
+}
+
 /// Recolour every image of an image list. Returns how many were changed.
 unsafe fn recolor_list(api: &Api, list: List, tone: Tone) -> usize {
     let count = (api.count)(list).max(0);
@@ -250,7 +305,17 @@ pub unsafe fn before_toolbar_message(hwnd: HWND, msg: u32, lparam: LPARAM) {
                 }
             }
         }
+        TB_SETIMAGELIST | TB_SETHOTIMAGELIST | TB_SETDISABLEDIMAGELIST if lparam.0 == 0 => {
+            toolbar_lists()
+                .lock()
+                .unwrap()
+                .remove(&(hwnd.0 as isize, msg));
+        }
         TB_SETIMAGELIST | TB_SETHOTIMAGELIST | TB_SETDISABLEDIMAGELIST if lparam.0 != 0 => {
+            toolbar_lists()
+                .lock()
+                .unwrap()
+                .insert((hwnd.0 as isize, msg), lparam.0);
             if let Some(api) = Api::for_window(hwnd) {
                 let tone = if msg == TB_SETDISABLEDIMAGELIST {
                     Tone::Disabled

@@ -32,7 +32,9 @@ existing FileZilla installation.
   `Program Files`.
 - The same `.exe` is also a **command-line tool** (see below), for scripting
   and deployment.
-- The patcher **updates itself** from GitHub releases.
+- The patcher **updates itself** from GitHub releases: it checks when it opens,
+  and **Check for updates** asks GitHub again at any time. A new patcher
+  brings the newest dark mode with it and offers to install that too.
 
 ## Command line
 
