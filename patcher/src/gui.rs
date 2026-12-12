@@ -94,12 +94,11 @@ fn icon(glyph: char, color: u32, size: f32) -> Div {
 enum Kind {
     /// The one main action, in the status card.
     Primary,
-    /// The main action when FileZilla's version is not tested.
+    /// An amber main action: installing on an untested FileZilla version, or
+    /// closing FileZilla.
     Warning,
     /// A small primary button (the update banner).
     PrimarySmall,
-    /// An ordinary button the size of a main one (Close FileZilla).
-    Plain,
     /// A small ordinary button.
     Secondary,
     /// Remove dark mode.
@@ -118,9 +117,7 @@ fn button(id: &'static str, label: impl Into<SharedString>, kind: Kind) -> State
         .rounded(px(4.))
         .cursor_pointer();
     let b = match kind {
-        Kind::Primary | Kind::Warning | Kind::Plain => {
-            b.h(px(36.)).px(px(18.)).font_weight(FontWeight::SEMIBOLD)
-        }
+        Kind::Primary | Kind::Warning => b.h(px(36.)).px(px(18.)).font_weight(FontWeight::SEMIBOLD),
         Kind::PrimarySmall | Kind::Secondary => b.h(px(26.)).px(px(10.)).text_size(px(12.)),
         Kind::Danger => b.h(px(28.)).px(px(12.)).text_size(px(12.)),
         Kind::Link => b.text_size(px(12.)),
@@ -141,12 +138,6 @@ fn button(id: &'static str, label: impl Into<SharedString>, kind: Kind) -> State
             .border_color(rgb(AMBER_BORDER))
             .text_color(rgb(AMBER_TEXT))
             .hover(|s| s.bg(rgb(0x4a3d08))),
-        Kind::Plain => b
-            .bg(rgb(CONTROL))
-            .border_1()
-            .border_color(rgb(CONTROL_BORDER))
-            .text_color(rgb(STRONG))
-            .hover(|s| s.bg(rgb(0x333333))),
         Kind::Secondary => b
             .bg(rgb(CONTROL))
             .border_1()
@@ -388,7 +379,7 @@ impl PatcherWindow {
     }
 
     fn close_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        button("close-filezilla", "Close FileZilla", Kind::Plain)
+        button("close-filezilla", "Close FileZilla", Kind::Warning)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_filezilla(cx)))
     }
 
