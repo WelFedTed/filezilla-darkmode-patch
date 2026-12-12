@@ -4,7 +4,7 @@ What changed in each release, in plain terms. `scripts/release.ps1` publishes
 the section for the version being released as that release's notes on GitHub,
 so add a section here before releasing.
 
-## Unreleased
+## 0.1.3 — 2026-12-12
 
 - New look, matching Visual Studio Code's "Dark 2026" theme: its colours, and
   its flat style with thin outlines, a blue outline on the box you're typing
