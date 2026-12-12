@@ -51,7 +51,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CXBORDER, SM_CXEDGE, WM_CTLCOLORBTN, WM_CTLCOLORDLG, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
     WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT, WM_INITMENUPOPUP, WM_KILLFOCUS,
     WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT, WM_PAINT, WM_PRINTCLIENT, WM_SETFOCUS, WM_SIZE,
-    WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE,
+    WM_SYSCOLORCHANGE, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE,
 };
 
 use crate::icons;
@@ -383,6 +383,14 @@ unsafe extern "system" fn subclass_proc(
         }
         WM_PAINT if kind(hwnd) == Some(Kind::Toolbar) => {
             icons::dump_if_requested(hwnd);
+        }
+        // wxWidgets rebuilds its toolbar on every system-colour change, and
+        // FileZilla's toolbar comes out of any rebuild after the first with
+        // its icons mixed up (Synchronized browsing pointing past the end of
+        // its icon list, so it is not drawn). Our start-up refreshes send that
+        // message several times; the toolbar's colours do not depend on it.
+        WM_SYSCOLORCHANGE if kind(hwnd) == Some(Kind::Toolbar) => {
+            return LRESULT(0);
         }
         icons::TB_SETIMAGELIST
         | icons::TB_ADDBITMAP

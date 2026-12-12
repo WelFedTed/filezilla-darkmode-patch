@@ -11,6 +11,7 @@ so add a section here before releasing.
   in, a blue line on the selected tab and a blue default button.
 - Disabled toolbar buttons are shown in dim grey so they stay visible, while
   the other toolbar icons keep their colours.
+- The Synchronized browsing button no longer goes missing from the toolbar.
 - Tabs no longer turn light after the mouse passes over them.
 - More of FileZilla is dark: dialogs such as About, Check for Updates and
   Export settings, tab pages and the space around tabs (Site Manager,
