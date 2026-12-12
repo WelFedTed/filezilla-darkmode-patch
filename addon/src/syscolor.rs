@@ -28,13 +28,16 @@ use std::ffi::{c_void, CStr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use windows::core::{s, BOOL};
-use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, TRUE, WPARAM};
+use windows::core::{s, BOOL, PCWSTR};
+use windows::Win32::Foundation::{FreeLibrary, HMODULE, HWND, LPARAM, TRUE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, RedrawWindow, HBRUSH, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
     RDW_UPDATENOW,
 };
-use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleA, GetProcAddress};
+use windows::Win32::System::LibraryLoader::{
+    GetModuleFileNameW, GetModuleHandleA, GetModuleHandleExW, GetProcAddress,
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+};
 use windows::Win32::System::Memory::{
     VirtualProtect, VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_IMAGE, PAGE_EXECUTE,
     PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_PROTECTION_FLAGS,
@@ -441,10 +444,29 @@ pub fn install() {
             windows_dir.push('\\');
         }
         for m in modules {
-            if !m.0.is_null() {
-                let (scope, file) = scope_of(m, &windows_dir);
-                patch_module(m.0 as *const u8, scope, &file);
+            if m.0.is_null() {
+                continue;
             }
+            // The list is only a snapshot: another thread may unload a DLL
+            // (a file dialog's shell extension, say) while it is read. Hold it
+            // loaded meanwhile, and skip any that is already gone.
+            let mut pinned = HMODULE::default();
+            if GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                PCWSTR(m.0 as *const u16),
+                &mut pinned,
+            )
+            .is_err()
+                || pinned != m
+            {
+                if !pinned.is_invalid() {
+                    let _ = FreeLibrary(pinned);
+                }
+                continue;
+            }
+            let (scope, file) = scope_of(m, &windows_dir);
+            patch_module(m.0 as *const u8, scope, &file);
+            let _ = FreeLibrary(pinned);
         }
     }
 }

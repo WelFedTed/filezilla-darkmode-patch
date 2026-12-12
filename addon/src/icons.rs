@@ -63,6 +63,7 @@ struct Api {
     get_icon: unsafe extern "system" fn(List, i32, u32) -> HICON,
     replace_icon: unsafe extern "system" fn(List, i32, HICON) -> i32,
     duplicate: unsafe extern "system" fn(List) -> List,
+    destroy: unsafe extern "system" fn(List) -> i32,
 }
 
 impl Api {
@@ -85,6 +86,9 @@ impl Api {
             >(GetProcAddress(module, s!("ImageList_ReplaceIcon"))?),
             duplicate: std::mem::transmute::<FarProc, unsafe extern "system" fn(List) -> List>(
                 GetProcAddress(module, s!("ImageList_Duplicate"))?,
+            ),
+            destroy: std::mem::transmute::<FarProc, unsafe extern "system" fn(List) -> i32>(
+                GetProcAddress(module, s!("ImageList_Destroy"))?,
             ),
         })
     }
@@ -115,6 +119,51 @@ pub unsafe fn is_toolbar(hwnd: HWND) -> bool {
 fn disabled_lists() -> &'static Mutex<HashMap<isize, List>> {
     static L: OnceLock<Mutex<HashMap<isize, List>>> = OnceLock::new();
     L.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The disabled image lists this add-on made (see [`fix_disabled_icons`]):
+/// toolbar -> (list, its ImageList_Destroy). Each is destroyed once its
+/// toolbar no longer uses it, or the toolbar goes.
+fn our_lists() -> &'static Mutex<HashMap<isize, (List, usize)>> {
+    static L: OnceLock<Mutex<HashMap<isize, (List, usize)>>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Destroy the disabled list we made for `hwnd` unless it is still in use
+/// (`in_use`: the toolbar's disabled list now; None when the toolbar goes).
+unsafe fn release_ours(hwnd: HWND, in_use: Option<List>) {
+    let mut ours = our_lists().lock().unwrap();
+    let Some(&(list, destroy)) = ours.get(&(hwnd.0 as isize)) else {
+        return;
+    };
+    if in_use == Some(list) {
+        return;
+    }
+    ours.remove(&(hwnd.0 as isize));
+    drop(ours);
+    let destroy: unsafe extern "system" fn(List) -> i32 = std::mem::transmute(destroy);
+    destroy(list);
+    dlog!(
+        "toolbar {:#x}: freed a disabled image list it no longer uses",
+        hwnd.0 as isize
+    );
+}
+
+/// A toolbar is being destroyed: free what we made for it.
+pub unsafe fn forget_toolbar(hwnd: HWND) {
+    disabled_lists().lock().unwrap().remove(&(hwnd.0 as isize));
+    release_ours(hwnd, None);
+}
+
+/// After a toolbar took new images. TB_ADDBITMAP and TB_REPLACEBITMAP come in
+/// the middle of wxWidgets rebuilding a toolbar, when the disabled list the
+/// toolbar still holds may already be destroyed, so nothing is touched then:
+/// wxWidgets sets the disabled list straight after, and that is handled.
+pub unsafe fn after_toolbar_message(hwnd: HWND, msg: u32) {
+    if matches!(msg, TB_ADDBITMAP | TB_REPLACEBITMAP) {
+        return;
+    }
+    fix_disabled_icons(hwnd);
 }
 
 /// Before a toolbar takes new images: note and dim a disabled image list it is
@@ -154,9 +203,15 @@ pub unsafe fn fix_disabled_icons(hwnd: HWND) {
         return;
     }
     let disabled = get(TB_GETDISABLEDIMAGELIST);
+    // A list we made earlier that has since been replaced is ours to free.
+    release_ours(hwnd, Some(disabled));
     if disabled == 0 {
         let copy = (api.duplicate)(normal);
         if copy != 0 {
+            our_lists()
+                .lock()
+                .unwrap()
+                .insert(hwnd.0 as isize, (copy, api.destroy as usize));
             dim_list(&api, copy);
             // Sent to ourselves: our handler dims it again, finding it done.
             let _ = SendMessageW(
@@ -513,7 +568,7 @@ mod tests {
             0x8000_0000 | 0xff0000,
         ];
         assert!(dim_pixels(&mut px, &[]));
-        let grey = |v: u8| OPAQUE | (v as u32) * 0x010101;
+        let grey = |v: u8| OPAQUE | ((v as u32) * 0x010101);
         assert_eq!(px[0], grey(ICON_DISABLED_DARK));
         assert_eq!(px[1], grey(ICON_DISABLED_LIGHT));
         assert_eq!(px[2] >> 24, 0xff);

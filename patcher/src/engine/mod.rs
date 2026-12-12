@@ -86,7 +86,11 @@ impl From<std::io::Error> for Error {
 pub fn locate(path: Option<&Path>) -> Result<Install, Error> {
     match path {
         None => filezilla::find_install().ok_or(Error::NotFound(None)),
-        Some(p) => {
+        Some(given) => {
+            // A full path in Windows' own form (from `.` or `C:/...` on the
+            // command line), so it compares equal to a running FileZilla's.
+            let full = std::path::absolute(given).unwrap_or_else(|_| given.to_path_buf());
+            let p = full.as_path();
             let dir = if p.is_file() {
                 p.parent().unwrap_or(p)
             } else {
@@ -110,6 +114,9 @@ pub struct Status {
     /// Patched, but with a different add-on than this patcher carries (e.g.
     /// installed by an older version): `patch` will replace it.
     pub outdated: bool,
+    /// Patched, but FileZilla has since put its own zlib1.dll back (it was
+    /// updated), so dark mode is not loaded. Also counts as outdated.
+    pub replaced: bool,
     pub receipt: Option<receipt::Receipt>,
     pub running: bool,
     pub writable: bool,
@@ -123,7 +130,10 @@ pub fn status(install: &Install, list: &CompatList) -> Status {
         Some(Compat::Untested) | None => ("untested", None),
     };
     let receipt = receipt::read(&install.dir);
-    let outdated = receipt.is_some() && !installed_addon_is_current(&install.dir);
+    let replaced = receipt
+        .as_ref()
+        .is_some_and(|rec| replaced_by_filezilla(&install.dir, rec));
+    let outdated = receipt.is_some() && (replaced || !installed_addon_is_current(&install.dir));
     Status {
         dir: install.dir.clone(),
         exe: install.exe.clone(),
@@ -132,6 +142,7 @@ pub fn status(install: &Install, list: &CompatList) -> Status {
         compat_detail,
         patched: receipt.is_some(),
         outdated,
+        replaced,
         receipt,
         running: process::is_running(&install.exe),
         writable: is_writable(&install.dir),
@@ -255,28 +266,89 @@ pub fn unpatch(install: &Install) -> Result<Option<Vec<String>>, Error> {
     if !is_writable(&install.dir) {
         return Err(Error::NotWritable(install.dir.clone()));
     }
-    let mut removed = Vec::new();
-    // Delete the files we installed (our proxy zlib1.dll and the code DLL)...
+    let dir = &install.dir;
+    let backups: Vec<_> = rec
+        .backups
+        .iter()
+        .filter(|b| receipt::is_safe_entry(&b.original) && receipt::is_safe_entry(&b.saved_as))
+        .collect();
+
+    // Check before changing anything: a file of ours that stands in for one of
+    // FileZilla's can only go if FileZilla's own copy is there to replace it.
+    for b in &backups {
+        if is_ours(&dir.join(&b.original), &b.saved_as) && !dir.join(&b.saved_as).is_file() {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!(
+                    "FileZilla's own {} is missing (it was kept as {}), so dark mode was \
+                     left in place; reinstall FileZilla to repair it",
+                    b.original, b.saved_as
+                ),
+            )));
+        }
+    }
+
+    let mut done = Vec::new();
+    // First put FileZilla's originals back, each in one step over our file, so
+    // FileZilla is never without them...
+    for b in &backups {
+        let original = dir.join(&b.original);
+        let saved = dir.join(&b.saved_as);
+        if is_ours(&original, &b.saved_as) {
+            std::fs::rename(&saved, &original)?;
+            done.push(format!("restored {}", b.original));
+        } else if saved.is_file() {
+            // FileZilla has replaced our file with its own (it was updated):
+            // keep that, and drop the older copy we kept.
+            std::fs::remove_file(&saved)?;
+            done.push(format!(
+                "kept FileZilla's {}; deleted {}",
+                b.original, b.saved_as
+            ));
+        }
+    }
+    // ...then delete the files we added (the code DLL).
+    let originals: Vec<String> = backups.iter().map(|b| b.original.to_lowercase()).collect();
     for name in rec.files.iter().filter(|n| receipt::is_safe_entry(n)) {
-        match std::fs::remove_file(install.dir.join(name)) {
-            Ok(()) => removed.push(format!("deleted {name}")),
+        if originals.contains(&name.to_lowercase()) {
+            continue;
+        }
+        match std::fs::remove_file(dir.join(name)) {
+            Ok(()) => done.push(format!("deleted {name}")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
     }
-    // ...then restore each renamed-aside original (zlib1_filezilla_darkmode.dll -> zlib1.dll).
-    for b in &rec.backups {
-        if !receipt::is_safe_entry(&b.original) || !receipt::is_safe_entry(&b.saved_as) {
-            continue;
-        }
-        let saved = install.dir.join(&b.saved_as);
-        if saved.is_file() {
-            std::fs::rename(saved, install.dir.join(&b.original))?;
-            removed.push(format!("restored {}", b.original));
-        }
-    }
-    std::fs::remove_file(receipt::path_in(&install.dir))?;
-    Ok(Some(removed))
+    std::fs::remove_file(receipt::path_in(dir))?;
+    Ok(Some(done))
+}
+
+/// Whether `file` is still the add-on's stand-in for one of FileZilla's files
+/// (or is gone): our proxy forwards every call to the original kept as
+/// `saved_as`, so it names it; FileZilla's own file never does. A file
+/// FileZilla's installer has put back since is not ours.
+fn is_ours(file: &Path, saved_as: &str) -> bool {
+    let Ok(bytes) = std::fs::read(file) else {
+        return !file.exists();
+    };
+    let stem = saved_as.rsplit_once('.').map_or(saved_as, |(s, _)| s);
+    contains(&bytes, stem.as_bytes())
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+/// Whether FileZilla has replaced the add-on's zlib1.dll with its own since
+/// dark mode was installed (an update of FileZilla does), so dark mode is not
+/// loaded until it is installed again.
+fn replaced_by_filezilla(dir: &Path, rec: &receipt::Receipt) -> bool {
+    rec.backups.iter().any(|b| {
+        receipt::is_safe_entry(&b.original) && !is_ours(&dir.join(&b.original), &b.saved_as)
+    })
 }
 
 /// Whether we can create files in `dir` (checked by actually trying, which
@@ -292,5 +364,78 @@ fn is_writable(dir: &Path) -> bool {
             true
         }
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROXY: &[u8] = b"MZ...zlib1_filezilla_darkmode.crc32...";
+    const OLD_ZLIB: &[u8] = b"MZ...old zlib...";
+    const NEW_ZLIB: &[u8] = b"MZ...new zlib...";
+
+    /// A FileZilla folder as a patch leaves it: our proxy as zlib1.dll,
+    /// FileZilla's zlib kept aside, the code DLL and a receipt.
+    fn patched_folder(name: &str) -> Install {
+        let dir = std::env::temp_dir().join(format!("fzdm-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("filezilla.exe"), b"MZ").unwrap();
+        std::fs::write(dir.join("zlib1.dll"), PROXY).unwrap();
+        std::fs::write(dir.join("zlib1_filezilla_darkmode.dll"), OLD_ZLIB).unwrap();
+        std::fs::write(dir.join("filezilla_darkmode.dll"), b"MZ code").unwrap();
+        let rec = receipt::Receipt {
+            patcher_version: "test".into(),
+            filezilla_version: None,
+            files: vec!["zlib1.dll".into(), "filezilla_darkmode.dll".into()],
+            backups: vec![receipt::Backup {
+                original: "zlib1.dll".into(),
+                saved_as: "zlib1_filezilla_darkmode.dll".into(),
+            }],
+        };
+        receipt::write(&dir, &rec).unwrap();
+        Install::from_dir(&dir).unwrap()
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn unpatch_puts_filezillas_zlib_back() {
+        let fz = patched_folder("restore");
+        assert!(unpatch(&fz).unwrap().is_some());
+        assert_eq!(std::fs::read(fz.dir.join("zlib1.dll")).unwrap(), OLD_ZLIB);
+        assert_eq!(names(&fz.dir), ["filezilla.exe", "zlib1.dll"]);
+        let _ = std::fs::remove_dir_all(&fz.dir);
+    }
+
+    #[test]
+    fn unpatch_keeps_the_zlib_of_an_updated_filezilla() {
+        let fz = patched_folder("updated");
+        std::fs::write(fz.dir.join("zlib1.dll"), NEW_ZLIB).unwrap();
+        let rec = receipt::read(&fz.dir).unwrap();
+        assert!(replaced_by_filezilla(&fz.dir, &rec));
+        unpatch(&fz).unwrap();
+        assert_eq!(std::fs::read(fz.dir.join("zlib1.dll")).unwrap(), NEW_ZLIB);
+        assert_eq!(names(&fz.dir), ["filezilla.exe", "zlib1.dll"]);
+        let _ = std::fs::remove_dir_all(&fz.dir);
+    }
+
+    #[test]
+    fn unpatch_without_the_kept_zlib_changes_nothing() {
+        let fz = patched_folder("nobackup");
+        std::fs::remove_file(fz.dir.join("zlib1_filezilla_darkmode.dll")).unwrap();
+        let before = names(&fz.dir);
+        assert!(unpatch(&fz).is_err());
+        assert_eq!(names(&fz.dir), before);
+        assert_eq!(std::fs::read(fz.dir.join("zlib1.dll")).unwrap(), PROXY);
+        let _ = std::fs::remove_dir_all(&fz.dir);
     }
 }

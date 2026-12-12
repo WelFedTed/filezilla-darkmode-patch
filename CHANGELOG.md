@@ -4,6 +4,23 @@ What changed in each release, in plain terms. `scripts/release.ps1` publishes
 the section for the version being released as that release's notes on GitHub,
 so add a section here before releasing.
 
+## Unreleased
+
+- **Remove dark mode** and **Update dark mode** are safe after FileZilla itself
+  has been updated: they keep FileZilla's new zlib1.dll instead of putting
+  back the older copy saved when dark mode was installed. The patcher now says
+  when an update of FileZilla has switched dark mode off, and offers to
+  install it again.
+- Removing dark mode no longer deletes zlib1.dll when FileZilla's own copy
+  is missing; it stops and says so, changing nothing.
+- Fixes in the add-on: toolbar icon lists are no longer read while wxWidgets
+  rebuilds a toolbar (a possible crash, e.g. when moving FileZilla to a
+  screen with different scaling), the image lists it makes are freed, and a
+  DLL that unloads while the add-on checks it can no longer crash FileZilla.
+- The command line accepts paths like `.` or `C:/...` and still notices a
+  running FileZilla. After installing with Appearance set to Light, the
+  patcher no longer says to start FileZilla to see dark mode.
+
 ## 0.1.8 — 2026-12-12
 
 - When the patcher window has more to show than fits (an untested FileZilla's

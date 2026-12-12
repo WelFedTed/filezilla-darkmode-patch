@@ -401,7 +401,7 @@ unsafe extern "system" fn subclass_proc(
         {
             icons::before_toolbar_message(hwnd, msg, lparam);
             let result = call_orig(hwnd, msg, wparam, lparam);
-            icons::fix_disabled_icons(hwnd);
+            icons::after_toolbar_message(hwnd, msg);
             return result;
         }
         // Rich edit (the message log): always a dark background...
@@ -467,14 +467,20 @@ unsafe extern "system" fn subclass_proc(
         WM_NCDESTROY => {
             // Forget this window, put its original procedure back, and let that
             // procedure see this last message (controls free their data here).
-            kinds().lock().unwrap().remove(&(hwnd.0 as isize));
+            let was = kinds().lock().unwrap().remove(&(hwnd.0 as isize));
             let orig = orig_procs().lock().unwrap().remove(&(hwnd.0 as isize));
-            if let Some(p) = orig {
+            let result = if let Some(p) = orig {
                 SetWindowLongPtrW(hwnd, GWLP_WNDPROC, p);
                 let f: WndProc = std::mem::transmute(p);
-                return CallWindowProcW(Some(f), hwnd, msg, wparam, lparam);
+                CallWindowProcW(Some(f), hwnd, msg, wparam, lparam)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            };
+            // Once the toolbar is done with them, free the image lists we made.
+            if was == Some(Kind::Toolbar) {
+                icons::forget_toolbar(hwnd);
             }
-            return DefWindowProcW(hwnd, msg, wparam, lparam);
+            return result;
         }
         _ => {}
     }

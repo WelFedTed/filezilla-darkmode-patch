@@ -255,6 +255,10 @@ fn perform(action: Action, dir: &Path) -> Result<String, String> {
     let install = engine::locate(Some(dir)).map_err(|e| e.to_string())?;
     let list = CompatList::embedded();
     let done = match action {
+        Action::Patch { .. } if look::get() == Look::Light => {
+            "Dark mode installed. Appearance is Light, so FileZilla keeps its normal \
+             look until you choose Auto or Dark."
+        }
         Action::Patch { .. } => "Dark mode installed. Click Start FileZilla to see it.",
         Action::Unpatch => "Dark mode removed. FileZilla is back to its original files.",
     };
@@ -594,7 +598,20 @@ impl PatcherWindow {
 
         // Not installed, or an older add-on in place: offer to install.
         if !st.patched || st.outdated {
-            let (glyph, color, tile, title, detail, label) = if st.patched {
+            let (glyph, color, tile, title, detail, label) = if st.replaced {
+                (
+                    DOWNLOAD,
+                    LINK,
+                    INFO_BG,
+                    "Dark mode needs installing again",
+                    format!("{fz} was updated and put its own files back."),
+                    if tested {
+                        "Install dark mode"
+                    } else {
+                        "Install anyway"
+                    },
+                )
+            } else if st.patched {
                 (
                     DOWNLOAD,
                     LINK,
@@ -743,6 +760,7 @@ impl PatcherWindow {
             _ => badge("Untested", AMBER, AMBER_BG),
         };
         let (addon_dot, addon) = match (st.patched, st.outdated) {
+            _ if st.replaced => (LINK, "Not loaded, FileZilla was updated"),
             (true, false) => (GREEN, "Installed, up to date"),
             (true, true) => (LINK, "Installed, update available"),
             _ => (IDLE, "Not installed"),

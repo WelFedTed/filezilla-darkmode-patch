@@ -897,7 +897,7 @@ mod tests {
         note_close(&mut map, 7);
         assert_eq!(map.get(&7).map(|o| o.class), Some(Class::Tab));
         note_close(&mut map, 7);
-        assert!(map.get(&7).is_none());
+        assert!(!map.contains_key(&7));
         // A close of a handle we never saw opened is ignored.
         note_close(&mut map, 9);
     }

@@ -132,7 +132,9 @@ fn status(path: Option<PathBuf>, json: bool, list: &CompatList) -> Result<(), Er
     );
     println!(
         "Dark mode patch  : {}",
-        if st.outdated {
+        if st.replaced {
+            "not loaded: FileZilla was updated and put its own zlib1.dll back; run `patch` to install it again"
+        } else if st.outdated {
             "installed (outdated; run `patch` to update it)"
         } else if st.patched {
             "installed"

@@ -153,7 +153,7 @@ unsafe extern "system" fn hook_send(
     }
     icons::before_toolbar_message(hwnd, msg, lparam);
     let result = real(hwnd, msg, wparam, lparam);
-    icons::fix_disabled_icons(hwnd);
+    icons::after_toolbar_message(hwnd, msg);
     result
 }
 
