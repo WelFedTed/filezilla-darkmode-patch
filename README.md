@@ -8,6 +8,8 @@ FileZilla cannot go dark on its own. This project ships a small add-on that
 teaches it how, plus a one-click patcher that installs the add-on into your
 existing FileZilla installation.
 
+![The patcher window: dark mode is on, with Start FileZilla, the installation details and the Auto / Light / Dark choice](docs/patcher.png)
+
 > **Not affiliated with the FileZilla project or Tim Kosse.** This is an
 > independent, unofficial modification. "FileZilla" is a trademark of its
 > respective owner. No FileZilla source code, binaries, or logos are
@@ -17,12 +19,14 @@ existing FileZilla installation.
 
 - A **single `.exe`** — no installer, nothing else to download.
 - It **finds your installed FileZilla** automatically (registry + default
-  locations), with a **Browse…** button for portable copies.
+  locations), with a **Change…** button for portable copies.
 - It **checks your FileZilla version** against a list of tested versions and
   **warns you clearly** if yours is untested (you can still choose to proceed).
 - **Install dark mode** and **Remove dark mode** are both one click. While
   installed, FileZilla starts dark (menu bar, toolbar, panels, lists, dialogs,
-  title bar). Removing it restores FileZilla's original files exactly.
+  title bar). Removing it restores FileZilla's original files exactly. If
+  FileZilla is open, **Close FileZilla** closes it first, as its own close
+  button would.
 - **Appearance: Auto / Light / Dark** chooses how FileZilla starts. Auto follows
   Windows' app mode (Settings > Personalisation > Colours > "Choose your app
   mode"); Light leaves FileZilla's normal look untouched without removing dark
