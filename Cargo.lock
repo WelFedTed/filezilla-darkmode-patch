@@ -639,14 +639,14 @@ dependencies = [
 
 [[package]]
 name = "filezilla-darkmode-addon"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "filezilla-darkmode-patcher"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "clap",
  "embed-resource",

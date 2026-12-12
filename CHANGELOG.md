@@ -4,11 +4,11 @@ What changed in each release, in plain terms. `scripts/release.ps1` publishes
 the section for the version being released as that release's notes on GitHub,
 so add a section here before releasing.
 
-## Unreleased
+## 0.1.4 — 2026-12-12
 
 - Choose how FileZilla looks: **Auto**, **Light** or **Dark**, from the new
-  Appearance row in the patcher (or `filezilla-darkmode-patcher theme`). Auto follows
-  Windows' light or dark app mode, and Light gives FileZilla its normal look
+  Appearance row in the patcher (or `filezilla-darkmode-patcher theme`).
+  Auto follows Windows' light or dark app mode, and Light gives FileZilla its normal look
   without removing dark mode. The choice applies the next time FileZilla
   starts.
 
