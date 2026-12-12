@@ -981,14 +981,21 @@ impl Render for PatcherWindow {
             .text_color(rgb(TEXT))
             .children(banner)
             .child(
+                // The window keeps one size. Usually all of this fits; when it
+                // doesn't (an untested FileZilla's warning plus a message and
+                // the update banner), it scrolls rather than slipping under
+                // the footer.
                 div()
+                    .id("content")
                     .flex_1()
                     .min_h_0()
+                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap(px(20.))
                     .px(px(28.))
                     .pt(px(24.))
+                    .pb(px(20.))
                     .child(status_card)
                     .children(message)
                     .children(installation)

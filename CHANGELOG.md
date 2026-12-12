@@ -4,6 +4,12 @@ What changed in each release, in plain terms. `scripts/release.ps1` publishes
 the section for the version being released as that release's notes on GitHub,
 so add a section here before releasing.
 
+## Unreleased
+
+- When the patcher window has more to show than fits (an untested FileZilla's
+  warning with a message under it), the middle of the window scrolls instead
+  of the Appearance row slipping under the bottom bar.
+
 ## 0.1.7 — 2026-12-12
 
 - New icon: an amber contrast symbol (a half-filled circle, for light and
