@@ -38,7 +38,9 @@ use windows::Win32::Graphics::Gdi::{
     HDC, HGDIOBJ, LOGBRUSH, LOGPIXELSX, PAINTSTRUCT, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
     TRANSPARENT,
 };
-use windows::Win32::UI::Controls::{SetWindowTheme, DRAWITEMSTRUCT, ODA_DRAWENTIRE};
+use windows::Win32::UI::Controls::{
+    CloseThemeData, OpenThemeData, SetWindowTheme, DRAWITEMSTRUCT, ODA_DRAWENTIRE,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, DrawMenuBar, GetClassNameW, GetClientRect, GetDlgCtrlID,
@@ -205,6 +207,17 @@ pub fn apply(hwnd: HWND) {
                     Some(WPARAM(0)),
                     Some(LPARAM(TREE_LINE.0 as isize)),
                 );
+            }
+            // List boxes (the language list in Settings): Explorer's dark theme has
+            // no list-box style, so its selection came out white. Use the newer
+            // dark theme where Windows has one, or else none (the system colours).
+            "listbox" => {
+                if has_dark_theme_listbox() {
+                    let _ = SetWindowTheme(hwnd, w!("DarkMode_DarkTheme"), PCWSTR::null());
+                } else {
+                    let _ = SetWindowTheme(hwnd, w!(""), w!(""));
+                }
+                repaint(hwnd);
             }
             // List column headers: the dark "items view" theme Explorer uses.
             "sysheader32" => {
@@ -656,6 +669,21 @@ unsafe fn solid_color(b: HBRUSH) -> Option<u32> {
         Some(&mut lb as *mut _ as *mut c_void),
     );
     (n != 0 && lb.lbStyle == BS_SOLID).then_some(lb.lbColor.0)
+}
+
+/// Whether this Windows has the newer dark theme's list-box style (Windows 11
+/// 24H2 and later).
+fn has_dark_theme_listbox() -> bool {
+    static HAS: OnceLock<bool> = OnceLock::new();
+    *HAS.get_or_init(|| unsafe {
+        let theme = OpenThemeData(None, w!("DarkMode_DarkTheme::Listbox"));
+        let has = !theme.is_invalid();
+        if has {
+            let _ = CloseThemeData(theme);
+        }
+        dlog!("dark-theme list box style: {has}");
+        has
+    })
 }
 
 /// Whether a control-colour brush is the default light one (or none at all):

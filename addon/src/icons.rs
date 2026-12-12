@@ -230,6 +230,11 @@ pub unsafe fn is_toolbar(hwnd: HWND) -> bool {
 /// `TB_REPLACEBITMAP` (how wxWidgets gives its toolbar the icons), or the image
 /// list of `TB_SET*IMAGELIST`.
 pub unsafe fn before_toolbar_message(hwnd: HWND, msg: u32, lparam: LPARAM) {
+    dlog!(
+        "toolbar {:#x}: message {msg:#x} lparam={:#x}",
+        hwnd.0 as isize,
+        lparam.0
+    );
     match msg {
         TB_ADDBITMAP => {
             if let Some(add) = (lparam.0 as *const TbAddBitmap).as_ref() {
@@ -269,11 +274,19 @@ unsafe fn recolor_bitmap(hwnd: HWND, bmp: HBITMAP) {
         Some(&mut bm as *mut _ as *mut c_void),
     ) != 0;
     if !ok || bm.bmBitsPixel != 32 || bm.bmWidth <= 0 || bm.bmHeight <= 0 {
+        dlog!(
+            "toolbar {:#x}: strip not recoloured (found={ok}, {} bits, {}x{})",
+            hwnd.0 as isize,
+            bm.bmBitsPixel,
+            bm.bmWidth,
+            bm.bmHeight
+        );
         return;
     }
     let (w, h) = (bm.bmWidth, bm.bmHeight);
     let hdc = GetDC(None);
     if let Some(mut px) = read_pixels(hdc, bmp, w, h) {
+        let alpha = px.iter().any(|p| p >> 24 != 0);
         if recolor_pixels(&mut px, &[], Tone::Normal) {
             let info = dib_info(w, h);
             SetDIBits(
@@ -287,6 +300,11 @@ unsafe fn recolor_bitmap(hwnd: HWND, bmp: HBITMAP) {
             );
             dlog!(
                 "toolbar {:#x}: recoloured its {w}x{h} icon strip",
+                hwnd.0 as isize
+            );
+        } else {
+            dlog!(
+                "toolbar {:#x}: {w}x{h} strip left as is (alpha={alpha})",
                 hwnd.0 as isize
             );
         }

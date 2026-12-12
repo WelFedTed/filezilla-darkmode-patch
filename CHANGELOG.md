@@ -14,6 +14,8 @@ so add a section here before releasing.
 - More of FileZilla is dark: dialogs such as About, Check for Updates and
   Export settings, tab pages and the space around tabs (Site Manager,
   Settings), group boxes and their frames, drop-down lists, and scroll bars.
+- The selected item in plain lists (such as the language list in Settings) is
+  no longer a white bar with unreadable text.
 - Menu items no longer disappear after the mouse passes over them, and the
   light line under the menu bar is gone.
 - Labels no longer sit in dark boxes on top of lighter backgrounds.

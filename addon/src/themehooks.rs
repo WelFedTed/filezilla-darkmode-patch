@@ -611,6 +611,8 @@ unsafe fn try_draw(
         return false;
     }
     let Some((class, list)) = class_of(theme) else {
+        // A theme opened somewhere we do not hook: drawn light.
+        log_part(&format!("unknown theme {theme:#x}"), part, state, false);
         return false;
     };
     let saved = match clip {
