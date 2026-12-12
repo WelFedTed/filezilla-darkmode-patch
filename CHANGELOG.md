@@ -9,8 +9,8 @@ so add a section here before releasing.
 - New look, matching Visual Studio Code's "Dark 2026" theme: its colours, and
   its flat style with thin outlines, a blue outline on the box you're typing
   in, a blue line on the selected tab and a blue default button.
-- Toolbar icons are now single-colour greys, like VS Code's. Disabled toolbar
-  buttons (such as Synchronized browsing) no longer disappear.
+- Disabled toolbar buttons are shown in dim grey so they stay visible, while
+  the other toolbar icons keep their colours.
 - Tabs no longer turn light after the mouse passes over them.
 - More of FileZilla is dark: dialogs such as About, Check for Updates and
   Export settings, tab pages and the space around tabs (Site Manager,

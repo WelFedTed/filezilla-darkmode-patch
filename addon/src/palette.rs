@@ -66,11 +66,7 @@ pub const MENU_SELECTION: COLORREF = rgb(0x24, 0x32, 0x39);
 /// Popup-menu separators and outline (`menu.separatorBackground`, `menu.border`).
 pub const MENU_SEPARATOR: COLORREF = rgb(0x2a, 0x2b, 0x2c);
 
-/// Toolbar icons are redrawn in greys between these two (darkest and lightest
-/// parts of the original), close to VS Code's `icon.foreground` (#8C8C8C) and
-/// `foreground` (#BFBFBF).
-pub const ICON_DARK: u8 = 0x5c;
-pub const ICON_LIGHT: u8 = 0xcc;
-/// The same for disabled toolbar buttons.
+/// Disabled toolbar icons are redrawn in greys between these two (darkest and
+/// lightest parts of the original).
 pub const ICON_DISABLED_DARK: u8 = 0x3c;
 pub const ICON_DISABLED_LIGHT: u8 = 0x6a;

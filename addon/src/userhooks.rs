@@ -5,14 +5,12 @@
 //!     brush, which Windows resolves internally (our GetSysColorBrush hook never
 //!     sees it). We swap in the dark brush at registration, so every wx panel
 //!     and dialog is dark from its very first paint.
-//!   - `SendMessageW`: wxWidgets hands its toolbar the icons as one strip bitmap
-//!     (`TB_ADDBITMAP`, `TB_REPLACEBITMAP`), and the toolbar draws from its own
-//!     copy of that bitmap. We recolour the strip just before it is handed over
-//!     (see [`crate::icons`]), so the toolbar never has a colour copy to show.
+//!   - `SendMessageW`: whenever the toolbar is handed new images, we make sure
+//!     its disabled buttons stay visible (see [`crate::icons`]).
 //!   - `ImageList_Add`, `ImageList_AddMasked`, `ImageList_Replace`,
 //!     `ImageList_ReplaceIcon` (comctl32): FileZilla also hands its toolbar
 //!     image lists, empty, and adds the icons afterwards. Each icon added to a
-//!     toolbar's list is recoloured as it arrives.
+//!     toolbar's disabled list is dimmed as it arrives.
 //!
 //! Every other call passes straight through to the real function. The real
 //! image-list functions are the ones each module was bound to (the version 6
@@ -155,7 +153,7 @@ unsafe extern "system" fn hook_send(
     }
     icons::before_toolbar_message(hwnd, msg, lparam);
     let result = real(hwnd, msg, wparam, lparam);
-    icons::recolor_toolbar(hwnd);
+    icons::fix_disabled_icons(hwnd);
     result
 }
 

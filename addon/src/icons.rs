@@ -1,20 +1,25 @@
-//! Single-colour toolbar icons, in the spirit of VS Code's monochrome icons.
+//! Visible disabled toolbar buttons.
 //!
-//! FileZilla's toolbar icons are colourful PNGs from its icon theme. wxWidgets
-//! hands them to the toolbar as one strip bitmap, which we recolour just before
-//! the toolbar copies it (see [`crate::userhooks`]); image lists given to a
-//! toolbar are recoloured too. Each icon is redrawn in greys, keeping its
-//! shading: the darkest parts of the original become [`ICON_DARK`], the
-//! lightest [`ICON_LIGHT`], with the original transparency untouched. Disabled buttons get their own, darker image list.
-//! Without one, Windows draws disabled icons embossed in the 3D highlight and
-//! shadow colours, which in a dark theme makes them vanish.
+//! Toolbar icons keep their own colours. Disabled buttons need help, though: a
+//! toolbar without a disabled image list draws them embossed in the 3D
+//! highlight and shadow colours, which in a dark theme makes them vanish. Such
+//! a toolbar is given a disabled list made from its normal icons. Disabled
+//! icons, ours or the application's own (FileZilla's are full-brightness grey
+//! copies), are dimmed to a darker grey range ([`ICON_DISABLED_DARK`] to
+//! [`ICON_DISABLED_LIGHT`]) so they read as disabled on a dark background,
+//! keeping each icon's shading and transparency.
 //!
-//! Recolouring is idempotent: an icon that is already grey is left alone (and
-//! a disabled one that is already dim), so this can run again whenever the
-//! toolbar is given new images.
+//! FileZilla hands its toolbar empty image lists and only then adds the icons,
+//! so disabled icons are dimmed as they are added (see [`crate::userhooks`]).
+//! Dimming is idempotent: an icon already in the dim range is left alone.
+//!
+//! With logging on, each time a toolbar gets new images the next paint logs
+//! every button: its state, style and image, and how much of that image is
+//! visible in the normal and disabled lists.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::core::s;
@@ -31,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::log::dlog;
-use crate::palette::{ICON_DARK, ICON_DISABLED_DARK, ICON_DISABLED_LIGHT, ICON_LIGHT};
+use crate::palette::{ICON_DISABLED_DARK, ICON_DISABLED_LIGHT};
 
 // Toolbar messages (commctrl.h).
 pub const TB_ADDBITMAP: u32 = 0x0413;
@@ -39,9 +44,10 @@ pub const TB_REPLACEBITMAP: u32 = 0x042E;
 pub const TB_SETIMAGELIST: u32 = 0x0430;
 const TB_GETIMAGELIST: u32 = 0x0431;
 pub const TB_SETHOTIMAGELIST: u32 = 0x0434;
-const TB_GETHOTIMAGELIST: u32 = 0x0435;
 pub const TB_SETDISABLEDIMAGELIST: u32 = 0x0436;
 const TB_GETDISABLEDIMAGELIST: u32 = 0x0437;
+const TB_GETBUTTON: u32 = 0x0417;
+const TB_BUTTONCOUNT: u32 = 0x0418;
 
 /// An image-list handle (HIMAGELIST).
 type List = isize;
@@ -86,26 +92,59 @@ impl Api {
 
 const ILD_NORMAL: u32 = 0;
 
-/// The grey range an image list's icons are drawn in.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tone {
-    Normal,
-    Disabled,
+/// Whether a message hands a toolbar new images.
+pub fn is_toolbar_image_message(msg: u32) -> bool {
+    matches!(
+        msg,
+        TB_ADDBITMAP
+            | TB_REPLACEBITMAP
+            | TB_SETIMAGELIST
+            | TB_SETHOTIMAGELIST
+            | TB_SETDISABLEDIMAGELIST
+    )
 }
 
-impl Tone {
-    fn range(self) -> (u8, u8) {
-        match self {
-            Tone::Normal => (ICON_DARK, ICON_LIGHT),
-            Tone::Disabled => (ICON_DISABLED_DARK, ICON_DISABLED_LIGHT),
-        }
+/// Whether a window is a common-controls toolbar.
+pub unsafe fn is_toolbar(hwnd: HWND) -> bool {
+    let mut buf = [0u16; 32];
+    let n = GetClassNameW(hwnd, &mut buf) as usize;
+    String::from_utf16_lossy(&buf[..n]).eq_ignore_ascii_case("ToolbarWindow32")
+}
+
+/// The disabled image list each toolbar was last given: toolbar -> list.
+fn disabled_lists() -> &'static Mutex<HashMap<isize, List>> {
+    static L: OnceLock<Mutex<HashMap<isize, List>>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Before a toolbar takes new images: note and dim a disabled image list it is
+/// being given, and (when logging) ask for its buttons to be logged.
+pub unsafe fn before_toolbar_message(hwnd: HWND, msg: u32, lparam: LPARAM) {
+    dlog!(
+        "toolbar {:#x}: message {msg:#x} lparam={:#x}",
+        hwnd.0 as isize,
+        lparam.0
+    );
+    request_dump(hwnd);
+    if msg != TB_SETDISABLEDIMAGELIST {
+        return;
+    }
+    let mut lists = disabled_lists().lock().unwrap();
+    if lparam.0 == 0 {
+        lists.remove(&(hwnd.0 as isize));
+        return;
+    }
+    lists.insert(hwnd.0 as isize, lparam.0);
+    drop(lists);
+    if let Some(api) = Api::for_window(hwnd) {
+        dim_list(&api, lparam.0);
     }
 }
 
-/// Recolour a toolbar's normal, hot and disabled image lists, creating the
-/// disabled list from the normal one if the toolbar has none. Must run on the
+/// Make sure a toolbar's disabled buttons are visible: give it a dimmed
+/// disabled image list if it has none, or dim the one it has. Must run on the
 /// toolbar's own thread (it is sent there as a message by [`crate::chrome`]).
-pub unsafe fn recolor_toolbar(hwnd: HWND) {
+pub unsafe fn fix_disabled_icons(hwnd: HWND) {
     let Some(api) = Api::for_window(hwnd) else {
         return;
     };
@@ -114,17 +153,12 @@ pub unsafe fn recolor_toolbar(hwnd: HWND) {
     if normal == 0 {
         return;
     }
-    let changed = recolor_list(&api, normal, Tone::Normal);
-    let hot = get(TB_GETHOTIMAGELIST);
-    if hot != 0 && hot != normal {
-        recolor_list(&api, hot, Tone::Normal);
-    }
     let disabled = get(TB_GETDISABLEDIMAGELIST);
     if disabled == 0 {
         let copy = (api.duplicate)(normal);
         if copy != 0 {
-            recolor_list(&api, copy, Tone::Disabled);
-            // Sent to ourselves: our handler recolours again, finding it done.
+            dim_list(&api, copy);
+            // Sent to ourselves: our handler dims it again, finding it done.
             let _ = SendMessageW(
                 hwnd,
                 TB_SETDISABLEDIMAGELIST,
@@ -134,48 +168,33 @@ pub unsafe fn recolor_toolbar(hwnd: HWND) {
             dlog!("toolbar {:#x}: made a disabled image list", hwnd.0 as isize);
         }
     } else if disabled != normal {
-        recolor_list(&api, disabled, Tone::Disabled);
+        let dimmed = dim_list(&api, disabled);
+        if dimmed > 0 {
+            dlog!(
+                "toolbar {:#x}: dimmed {dimmed} disabled icons",
+                hwnd.0 as isize
+            );
+        }
     }
-    if changed > 0 {
-        dlog!(
-            "toolbar {:#x}: recoloured {changed} of {} icons",
-            hwnd.0 as isize,
-            (api.count)(normal)
-        );
-    }
-}
-
-/// The image lists toolbars were last given: (toolbar, which list) -> list.
-/// FileZilla hands its toolbar empty image lists and only then adds the icons,
-/// so recolouring a list when it is handed over is not enough: each icon is
-/// recoloured as it is added (see [`crate::userhooks`]).
-fn toolbar_lists() -> &'static Mutex<HashMap<(isize, u32), List>> {
-    static L: OnceLock<Mutex<HashMap<(isize, u32), List>>> = OnceLock::new();
-    L.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Images `first..` of an image list were just added or replaced (`only_one`:
-/// just `first`). If the list belongs to a toolbar, recolour them.
+/// just `first`). If it is a toolbar's disabled list, dim them.
 pub unsafe fn after_list_change(list: List, first: i32, only_one: bool) {
     if list == 0 || first < 0 {
         return;
     }
-    let owner = toolbar_lists()
+    let owner = disabled_lists()
         .lock()
         .unwrap()
         .iter()
         .find(|(_, &l)| l == list)
-        .map(|(&key, _)| key);
-    let Some((hwnd, msg)) = owner else {
+        .map(|(&hwnd, _)| hwnd);
+    let Some(hwnd) = owner else {
         return;
     };
     let Some(api) = Api::for_window(HWND(hwnd as *mut c_void)) else {
         return;
-    };
-    let tone = if msg == TB_SETDISABLEDIMAGELIST {
-        Tone::Disabled
-    } else {
-        Tone::Normal
     };
     let end = if only_one {
         first + 1
@@ -183,28 +202,26 @@ pub unsafe fn after_list_change(list: List, first: i32, only_one: bool) {
         (api.count)(list)
     };
     let hdc = GetDC(None);
-    let mut changed = 0;
+    let mut dimmed = 0;
     for i in first..end {
-        if recolor_image(&api, hdc, list, i, tone) {
-            changed += 1;
+        if dim_image(&api, hdc, list, i) {
+            dimmed += 1;
         }
     }
     ReleaseDC(None, hdc);
-    if changed > 0 {
-        static LOGGED: [OnceLock<()>; 2] = [OnceLock::new(), OnceLock::new()];
-        LOGGED[tone as usize].get_or_init(|| {
-            dlog!("toolbar {hwnd:#x}: recolouring icons as they are added ({tone:?})")
-        });
+    if dimmed > 0 {
+        static LOGGED: OnceLock<()> = OnceLock::new();
+        LOGGED.get_or_init(|| dlog!("toolbar {hwnd:#x}: dimming disabled icons as they are added"));
     }
 }
 
-/// Recolour every image of an image list. Returns how many were changed.
-unsafe fn recolor_list(api: &Api, list: List, tone: Tone) -> usize {
+/// Dim every image of an image list. Returns how many were changed.
+unsafe fn dim_list(api: &Api, list: List) -> usize {
     let count = (api.count)(list).max(0);
     let hdc = GetDC(None);
     let mut changed = 0;
     for i in 0..count {
-        if recolor_image(api, hdc, list, i, tone) {
+        if dim_image(api, hdc, list, i) {
             changed += 1;
         }
     }
@@ -244,224 +261,240 @@ unsafe fn read_pixels(hdc: HDC, bmp: HBITMAP, w: i32, h: i32) -> Option<Vec<u32>
     (lines == h).then_some(px)
 }
 
-/// TBADDBITMAP: `hinst` 0 means `id` is a bitmap handle.
-#[repr(C)]
-struct TbAddBitmap {
-    hinst: isize,
-    id: usize,
+/// One image of a list, as an icon's colour and mask pixels. Owns the icon's
+/// bitmaps and frees them when dropped.
+struct Image {
+    ii: ICONINFO,
+    w: i32,
+    h: i32,
+    color: Vec<u32>,
+    mask: Vec<u32>,
 }
 
-/// TBREPLACEBITMAP.
-#[repr(C)]
-struct TbReplaceBitmap {
-    hinst_old: isize,
-    id_old: usize,
-    hinst_new: isize,
-    id_new: usize,
-    buttons: i32,
+impl Image {
+    unsafe fn read(api: &Api, hdc: HDC, list: List, i: i32) -> Option<Image> {
+        let icon = (api.get_icon)(list, i, ILD_NORMAL);
+        if icon.is_invalid() {
+            return None;
+        }
+        let mut ii = ICONINFO::default();
+        let ok = GetIconInfo(icon, &mut ii).is_ok();
+        let _ = DestroyIcon(icon);
+        if !ok {
+            return None;
+        }
+        let mut image = Image {
+            ii,
+            w: 0,
+            h: 0,
+            color: Vec::new(),
+            mask: Vec::new(),
+        };
+        let mut bm = BITMAP::default();
+        if ii.hbmColor.is_invalid()
+            || GetObjectW(
+                HGDIOBJ(ii.hbmColor.0),
+                std::mem::size_of::<BITMAP>() as i32,
+                Some(&mut bm as *mut _ as *mut c_void),
+            ) == 0
+        {
+            return None;
+        }
+        image.w = bm.bmWidth;
+        image.h = bm.bmHeight;
+        image.color = read_pixels(hdc, ii.hbmColor, bm.bmWidth, bm.bmHeight)?;
+        image.mask = read_pixels(hdc, ii.hbmMask, bm.bmWidth, bm.bmHeight)?;
+        Some(image)
+    }
 }
 
-/// Whether a message hands a toolbar new images.
-pub fn is_toolbar_image_message(msg: u32) -> bool {
-    matches!(
-        msg,
-        TB_ADDBITMAP
-            | TB_REPLACEBITMAP
-            | TB_SETIMAGELIST
-            | TB_SETHOTIMAGELIST
-            | TB_SETDISABLEDIMAGELIST
-    )
+impl Drop for Image {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.ii.hbmColor.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(self.ii.hbmColor.0));
+            }
+            if !self.ii.hbmMask.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(self.ii.hbmMask.0));
+            }
+        }
+    }
 }
 
-/// Whether a window is a common-controls toolbar.
-pub unsafe fn is_toolbar(hwnd: HWND) -> bool {
-    let mut buf = [0u16; 32];
-    let n = GetClassNameW(hwnd, &mut buf) as usize;
-    String::from_utf16_lossy(&buf[..n]).eq_ignore_ascii_case("ToolbarWindow32")
-}
-
-/// Recolour the images a toolbar message is about to hand over, before the
-/// toolbar takes its own copy of them: the strip bitmap of `TB_ADDBITMAP` /
-/// `TB_REPLACEBITMAP` (how wxWidgets gives its toolbar the icons), or the image
-/// list of `TB_SET*IMAGELIST`.
-pub unsafe fn before_toolbar_message(hwnd: HWND, msg: u32, lparam: LPARAM) {
-    dlog!(
-        "toolbar {:#x}: message {msg:#x} lparam={:#x}",
-        hwnd.0 as isize,
-        lparam.0
+/// Dim one image through an icon copy of it. Returns true if changed.
+unsafe fn dim_image(api: &Api, hdc: HDC, list: List, i: i32) -> bool {
+    let Some(mut image) = Image::read(api, hdc, list, i) else {
+        return false;
+    };
+    if !dim_pixels(&mut image.color, &image.mask) {
+        return false;
+    }
+    let info = dib_info(image.w, image.h);
+    SetDIBits(
+        Some(hdc),
+        image.ii.hbmColor,
+        0,
+        image.h as u32,
+        image.color.as_ptr() as *const c_void,
+        &info,
+        DIB_RGB_COLORS,
     );
-    match msg {
-        TB_ADDBITMAP => {
-            if let Some(add) = (lparam.0 as *const TbAddBitmap).as_ref() {
-                if add.hinst == 0 && add.id != 0 {
-                    recolor_bitmap(hwnd, HBITMAP(add.id as *mut c_void));
-                }
-            }
-        }
-        TB_REPLACEBITMAP => {
-            if let Some(rep) = (lparam.0 as *const TbReplaceBitmap).as_ref() {
-                if rep.hinst_new == 0 && rep.id_new != 0 {
-                    recolor_bitmap(hwnd, HBITMAP(rep.id_new as *mut c_void));
-                }
-            }
-        }
-        TB_SETIMAGELIST | TB_SETHOTIMAGELIST | TB_SETDISABLEDIMAGELIST if lparam.0 == 0 => {
-            toolbar_lists()
-                .lock()
-                .unwrap()
-                .remove(&(hwnd.0 as isize, msg));
-        }
-        TB_SETIMAGELIST | TB_SETHOTIMAGELIST | TB_SETDISABLEDIMAGELIST if lparam.0 != 0 => {
-            toolbar_lists()
-                .lock()
-                .unwrap()
-                .insert((hwnd.0 as isize, msg), lparam.0);
-            if let Some(api) = Api::for_window(hwnd) {
-                let tone = if msg == TB_SETDISABLEDIMAGELIST {
-                    Tone::Disabled
-                } else {
-                    Tone::Normal
-                };
-                recolor_list(&api, lparam.0, tone);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Recolour a 32-bit bitmap with alpha in place. Bitmaps without alpha are left
-/// alone: their background is opaque, and greying it would show as squares.
-unsafe fn recolor_bitmap(hwnd: HWND, bmp: HBITMAP) {
-    let mut bm = BITMAP::default();
-    let ok = GetObjectW(
-        HGDIOBJ(bmp.0),
-        std::mem::size_of::<BITMAP>() as i32,
-        Some(&mut bm as *mut _ as *mut c_void),
-    ) != 0;
-    if !ok || bm.bmBitsPixel != 32 || bm.bmWidth <= 0 || bm.bmHeight <= 0 {
-        dlog!(
-            "toolbar {:#x}: strip not recoloured (found={ok}, {} bits, {}x{})",
-            hwnd.0 as isize,
-            bm.bmBitsPixel,
-            bm.bmWidth,
-            bm.bmHeight
-        );
-        return;
-    }
-    let (w, h) = (bm.bmWidth, bm.bmHeight);
-    let hdc = GetDC(None);
-    if let Some(mut px) = read_pixels(hdc, bmp, w, h) {
-        let alpha = px.iter().any(|p| p >> 24 != 0);
-        if recolor_pixels(&mut px, &[], Tone::Normal) {
-            let info = dib_info(w, h);
-            SetDIBits(
-                Some(hdc),
-                bmp,
-                0,
-                h as u32,
-                px.as_ptr() as *const c_void,
-                &info,
-                DIB_RGB_COLORS,
-            );
-            dlog!(
-                "toolbar {:#x}: recoloured its {w}x{h} icon strip",
-                hwnd.0 as isize
-            );
-        } else {
-            dlog!(
-                "toolbar {:#x}: {w}x{h} strip left as is (alpha={alpha})",
-                hwnd.0 as isize
-            );
-        }
-    }
-    ReleaseDC(None, hdc);
-}
-
-/// Recolour one image through an icon copy of it. Returns true if changed.
-unsafe fn recolor_image(api: &Api, hdc: HDC, list: List, i: i32, tone: Tone) -> bool {
-    let icon = (api.get_icon)(list, i, ILD_NORMAL);
-    if icon.is_invalid() {
-        return false;
-    }
-    let mut ii = ICONINFO::default();
-    let ok = GetIconInfo(icon, &mut ii).is_ok();
-    let _ = DestroyIcon(icon);
-    if !ok {
-        return false;
-    }
     let mut changed = false;
-    let mut bm = BITMAP::default();
-    let have_size = !ii.hbmColor.is_invalid()
-        && GetObjectW(
-            HGDIOBJ(ii.hbmColor.0),
-            std::mem::size_of::<BITMAP>() as i32,
-            Some(&mut bm as *mut _ as *mut c_void),
-        ) != 0;
-    if have_size {
-        let (w, h) = (bm.bmWidth, bm.bmHeight);
-        if let (Some(mut color), Some(mask)) = (
-            read_pixels(hdc, ii.hbmColor, w, h),
-            read_pixels(hdc, ii.hbmMask, w, h),
-        ) {
-            if recolor_pixels(&mut color, &mask, tone) {
-                let info = dib_info(w, h);
-                SetDIBits(
-                    Some(hdc),
-                    ii.hbmColor,
-                    0,
-                    h as u32,
-                    color.as_ptr() as *const c_void,
-                    &info,
-                    DIB_RGB_COLORS,
-                );
-                if let Ok(new_icon) = CreateIconIndirect(&ii) {
-                    changed = (api.replace_icon)(list, i, new_icon) >= 0;
-                    let _ = DestroyIcon(new_icon);
-                }
-            }
-        }
-    }
-    if !ii.hbmColor.is_invalid() {
-        let _ = DeleteObject(HGDIOBJ(ii.hbmColor.0));
-    }
-    if !ii.hbmMask.is_invalid() {
-        let _ = DeleteObject(HGDIOBJ(ii.hbmMask.0));
+    if let Ok(new_icon) = CreateIconIndirect(&image.ii) {
+        changed = (api.replace_icon)(list, i, new_icon) >= 0;
+        let _ = DestroyIcon(new_icon);
     }
     changed
 }
 
-/// Recolour BGRA pixels to greys in the tone's range, by their lightness.
-/// Pixels are opaque where their alpha is set or, for icons without alpha,
-/// where the mask is black; transparent ones are left exactly as they are.
-/// Returns false, changing nothing, if the image is already in the tone.
-fn recolor_pixels(color: &mut [u32], mask: &[u32], tone: Tone) -> bool {
+/// Whether pixel `i` is drawn: by its alpha or, for icons without alpha, where
+/// the mask is black.
+fn is_opaque(has_alpha: bool, mask: &[u32], i: usize, p: u32) -> bool {
+    if has_alpha {
+        p >> 24 != 0
+    } else {
+        mask.get(i).is_some_and(|m| m & 0x00ff_ffff == 0)
+    }
+}
+
+fn luma(p: u32) -> u32 {
+    let (r, g, b) = ((p >> 16) & 0xff, (p >> 8) & 0xff, p & 0xff);
+    (299 * r + 587 * g + 114 * b) / 1000 // 0..=255
+}
+
+/// Recolour BGRA pixels to greys in the disabled range, by their lightness.
+/// Transparent pixels are left exactly as they are. Returns false, changing
+/// nothing, if the image is already dim grey.
+fn dim_pixels(color: &mut [u32], mask: &[u32]) -> bool {
     let has_alpha = color.iter().any(|p| p >> 24 != 0);
-    let opaque = |i: usize, p: u32| {
-        if has_alpha {
-            p >> 24 != 0
-        } else {
-            mask.get(i).is_some_and(|m| m & 0x00ff_ffff == 0)
-        }
-    };
-    let (dark, light) = tone.range();
+    let (dark, light) = (ICON_DISABLED_DARK as u32, ICON_DISABLED_LIGHT as u32);
     let channels = |p: u32| ((p >> 16) & 0xff, (p >> 8) & 0xff, p & 0xff);
     let done = color.iter().enumerate().all(|(i, &p)| {
         let (r, g, b) = channels(p);
-        !opaque(i, p) || (r == g && g == b && (tone == Tone::Normal || r <= light as u32))
+        !is_opaque(has_alpha, mask, i, p) || (r == g && g == b && r <= light)
     });
     if done {
         return false;
     }
     for (i, p) in color.iter_mut().enumerate() {
-        if !opaque(i, *p) {
+        if !is_opaque(has_alpha, mask, i, *p) {
             continue;
         }
-        let (r, g, b) = channels(*p);
-        let luma = (299 * r + 587 * g + 114 * b) / 1000; // 0..=255
-        let v = dark as u32 + (light as u32 - dark as u32) * luma / 255;
+        let v = dark + (light - dark) * luma(*p) / 255;
         *p = (*p & 0xff00_0000) | (v << 16) | (v << 8) | v;
     }
     true
+}
+
+// ---- Diagnostics ----
+
+/// TBBUTTON (64-bit layout).
+#[repr(C)]
+#[derive(Default)]
+struct TbButton {
+    image: i32,
+    id: i32,
+    state: u8,
+    style: u8,
+    reserved: [u8; 6],
+    data: usize,
+    string: isize,
+}
+
+const BTNS_SEP: u8 = 0x01;
+
+fn dump_requests() -> &'static Mutex<HashSet<isize>> {
+    static R: OnceLock<Mutex<HashSet<isize>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// How many dumps are left to log: enough for start-up and a few changes.
+static DUMPS_LEFT: AtomicU32 = AtomicU32::new(8);
+
+fn request_dump(hwnd: HWND) {
+    if crate::log::enabled() && DUMPS_LEFT.load(Ordering::Relaxed) > 0 {
+        dump_requests().lock().unwrap().insert(hwnd.0 as isize);
+    }
+}
+
+/// Called as a toolbar paints: log its buttons if it was handed new images
+/// since the last paint.
+pub unsafe fn dump_if_requested(hwnd: HWND) {
+    if !dump_requests().lock().unwrap().remove(&(hwnd.0 as isize)) {
+        return;
+    }
+    if DUMPS_LEFT
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_err()
+    {
+        return;
+    }
+    let Some(api) = Api::for_window(hwnd) else {
+        return;
+    };
+    let get = |msg: u32| SendMessageW(hwnd, msg, Some(WPARAM(0)), Some(LPARAM(0))).0;
+    let normal = get(TB_GETIMAGELIST);
+    let disabled = get(TB_GETDISABLEDIMAGELIST);
+    let count_of = |l: List| if l == 0 { -1 } else { (api.count)(l) };
+    let buttons = get(TB_BUTTONCOUNT);
+    dlog!(
+        "toolbar {:#x}: {buttons} buttons, normal list {normal:#x} ({} images), disabled list {disabled:#x} ({} images)",
+        hwnd.0 as isize,
+        count_of(normal),
+        count_of(disabled)
+    );
+    let hdc = GetDC(None);
+    for pos in 0..buttons {
+        let mut b = TbButton::default();
+        let ok = SendMessageW(
+            hwnd,
+            TB_GETBUTTON,
+            Some(WPARAM(pos as usize)),
+            Some(LPARAM(&mut b as *mut _ as isize)),
+        )
+        .0 != 0;
+        if !ok || b.style & BTNS_SEP != 0 {
+            continue;
+        }
+        dlog!(
+            "  button {pos}: id={} state={:#x} style={:#x} image={} | normal: {} | disabled: {}",
+            b.id,
+            b.state,
+            b.style,
+            b.image,
+            describe(&api, hdc, normal, b.image),
+            describe(&api, hdc, disabled, b.image)
+        );
+    }
+    ReleaseDC(None, hdc);
+}
+
+/// How much of one image shows: its size, drawn pixels and their brightness.
+unsafe fn describe(api: &Api, hdc: HDC, list: List, i: i32) -> String {
+    if list == 0 {
+        return "no list".into();
+    }
+    if i < 0 || i >= (api.count)(list) {
+        return "no image".into();
+    }
+    let Some(image) = Image::read(api, hdc, list, i) else {
+        return "unreadable".into();
+    };
+    let has_alpha = image.color.iter().any(|p| p >> 24 != 0);
+    let (mut drawn, mut sum, mut max) = (0u32, 0u32, 0u32);
+    for (k, &p) in image.color.iter().enumerate() {
+        if is_opaque(has_alpha, &image.mask, k, p) {
+            drawn += 1;
+            sum += luma(p);
+            max = max.max(luma(p));
+        }
+    }
+    format!(
+        "{}x{} alpha={has_alpha} drawn={drawn} mean={} max={max}",
+        image.w,
+        image.h,
+        sum.checked_div(drawn).unwrap_or(0)
+    )
 }
 
 #[cfg(test)]
@@ -471,7 +504,7 @@ mod tests {
     const OPAQUE: u32 = 0xff00_0000;
 
     #[test]
-    fn colours_become_greys_in_range_keeping_alpha() {
+    fn colours_become_dim_greys_keeping_alpha() {
         // Black, white, pure green, half-transparent red.
         let mut px = [
             OPAQUE,
@@ -479,31 +512,26 @@ mod tests {
             OPAQUE | 0x00ff00,
             0x8000_0000 | 0xff0000,
         ];
-        assert!(recolor_pixels(&mut px, &[], Tone::Normal));
+        assert!(dim_pixels(&mut px, &[]));
         let grey = |v: u8| OPAQUE | (v as u32) * 0x010101;
-        assert_eq!(px[0], grey(ICON_DARK));
-        assert_eq!(px[1], grey(ICON_LIGHT));
+        assert_eq!(px[0], grey(ICON_DISABLED_DARK));
+        assert_eq!(px[1], grey(ICON_DISABLED_LIGHT));
         assert_eq!(px[2] >> 24, 0xff);
         assert_eq!(px[3] >> 24, 0x80);
         for p in px {
             let (r, g, b) = ((p >> 16) & 0xff, (p >> 8) & 0xff, p & 0xff);
             assert!(r == g && g == b, "{p:08x} is not grey");
-            assert!((ICON_DARK as u32..=ICON_LIGHT as u32).contains(&r));
+            assert!((ICON_DISABLED_DARK as u32..=ICON_DISABLED_LIGHT as u32).contains(&r));
         }
     }
 
     #[test]
-    fn recolouring_twice_changes_nothing() {
+    fn dimming_twice_changes_nothing() {
         let mut px = [OPAQUE | 0x3366cc, OPAQUE | 0xffcc00, 0];
-        assert!(recolor_pixels(&mut px, &[], Tone::Normal));
+        assert!(dim_pixels(&mut px, &[]));
         let once = px;
-        assert!(!recolor_pixels(&mut px, &[], Tone::Normal));
+        assert!(!dim_pixels(&mut px, &[]));
         assert_eq!(px, once);
-        // Disabled from an already-grey normal icon: dimmed once, then stable.
-        assert!(recolor_pixels(&mut px, &[], Tone::Disabled));
-        let dim = px;
-        assert!(!recolor_pixels(&mut px, &[], Tone::Disabled));
-        assert_eq!(px, dim);
     }
 
     #[test]
@@ -511,7 +539,7 @@ mod tests {
         // No alpha: the mask decides. White mask = transparent, keep black.
         let mut px = [0x0000_0000, 0x0012_3456];
         let mask = [0x00ff_ffff, 0x0000_0000];
-        assert!(recolor_pixels(&mut px, &mask, Tone::Normal));
+        assert!(dim_pixels(&mut px, &mask));
         assert_eq!(px[0], 0);
         assert_eq!(px[1] >> 24, 0);
         assert_ne!(px[1], 0x0012_3456);

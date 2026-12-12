@@ -7,8 +7,8 @@
 //!   - swap the class background brush of wxWidgets-registered classes to a dark
 //!     one, so panels such as the Quickconnect bar erase dark;
 //!   - strip the visual style from the native toolbar so it falls back to the
-//!     (now dark) system button-face colour, and redraw its icons in greys
-//!     (see [`crate::icons`]); paint status bars entirely ourselves;
+//!     (now dark) system button-face colour, and keep its disabled icons
+//!     visible (see [`crate::icons`]); paint status bars entirely ourselves;
 //!   - give column headers, text boxes and combo boxes the system's dark
 //!     variants of their themes;
 //!   - subclass the window so we can recolour static labels via WM_CTLCOLORSTATIC,
@@ -82,7 +82,7 @@ const CF_TEXT_COLOR: usize = 20;
 const CF_BACK_COLOR: usize = 96;
 const CHARFORMAT2W_SIZE: usize = 116;
 
-/// Asks a toolbar, on its own thread, to recolour its icons (see [`icons`]).
+/// Asks a toolbar, on its own thread, to fix its disabled icons (see [`icons`]).
 fn recolor_message() -> u32 {
     static MSG: OnceLock<u32> = OnceLock::new();
     *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("FileZillaDarkModeRecolorToolbar")) })
@@ -128,7 +128,7 @@ enum Kind {
     StatusBar,
     /// A text box: its border brightens while it has the focus.
     Edit,
-    /// The toolbar: its icons are recoloured whenever it gets new ones.
+    /// The toolbar: its disabled icons are kept visible whenever it gets new ones.
     Toolbar,
 }
 
@@ -238,7 +238,7 @@ pub fn apply(hwnd: HWND) {
 
         subclass(hwnd);
 
-        // Recolour icons the toolbar already has, on the toolbar's own thread.
+        // Fix the disabled icons the toolbar already has, on its own thread.
         if kind(hwnd) == Some(Kind::Toolbar) {
             let _ = SendMessageW(hwnd, recolor_message(), Some(WPARAM(0)), Some(LPARAM(0)));
             repaint(hwnd);
@@ -376,10 +376,13 @@ unsafe extern "system" fn subclass_proc(
             let _ = SetMenuInfo(HMENU(wparam.0 as *mut c_void), &info);
             return result;
         }
-        // The toolbar: recolour its icons, now and whenever it gets new ones.
+        // The toolbar: fix its disabled icons, now and whenever it gets new ones.
         _ if msg == recolor_message() && kind(hwnd) == Some(Kind::Toolbar) => {
-            icons::recolor_toolbar(hwnd);
+            icons::fix_disabled_icons(hwnd);
             return LRESULT(0);
+        }
+        WM_PAINT if kind(hwnd) == Some(Kind::Toolbar) => {
+            icons::dump_if_requested(hwnd);
         }
         icons::TB_SETIMAGELIST
         | icons::TB_ADDBITMAP
@@ -390,7 +393,7 @@ unsafe extern "system" fn subclass_proc(
         {
             icons::before_toolbar_message(hwnd, msg, lparam);
             let result = call_orig(hwnd, msg, wparam, lparam);
-            icons::recolor_toolbar(hwnd);
+            icons::fix_disabled_icons(hwnd);
             return result;
         }
         // Rich edit (the message log): always a dark background...

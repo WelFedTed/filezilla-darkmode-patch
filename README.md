@@ -26,7 +26,8 @@ existing FileZilla installation.
   **Start FileZilla** opens it straight from the patcher to see the result.
 - The dark theme follows the colours and flat style of **Visual Studio Code's
   "Dark 2026"** theme: quiet one-pixel outlines, a blue accent on the focused
-  box and selected tab, a blue default button, and single-colour toolbar icons.
+  box and selected tab, and a blue default button. Toolbar icons keep their
+  colours.
 - It asks for **administrator rights only when needed**: the window runs
   normally and shows the Windows prompt when you install into or remove from
   `Program Files`.
