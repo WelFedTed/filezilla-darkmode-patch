@@ -4,7 +4,7 @@ What changed in each release, in plain terms. `scripts/release.ps1` publishes
 the section for the version being released as that release's notes on GitHub,
 so add a section here before releasing.
 
-## Unreleased
+## 0.1.10 — 2026-12-16
 
 - Message boxes, such as the confirmation before deleting files on the
   server, show their text in light grey instead of black.
