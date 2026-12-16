@@ -4,6 +4,11 @@ What changed in each release, in plain terms. `scripts/release.ps1` publishes
 the section for the version being released as that release's notes on GitHub,
 so add a section here before releasing.
 
+## Unreleased
+
+- Message boxes, such as the confirmation before deleting files on the
+  server, show their text in light grey instead of black.
+
 ## 0.1.9 — 2026-12-13
 
 - **Remove dark mode** and **Update dark mode** are safe after FileZilla itself

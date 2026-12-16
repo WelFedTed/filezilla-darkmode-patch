@@ -14,6 +14,8 @@
 //!     to the real function;
 //!   - `DrawThemeText` / `Ex` draw the labels of tabs, check boxes, radio
 //!     buttons and group boxes in light text (see [`text_color`]);
+//!   - in the common controls, `GetThemeColor` makes the task dialog's text
+//!     light (wxWidgets shows its message boxes as task dialogs);
 //!   - in FileZilla's modules only, `GetThemeColor` makes theme text colours
 //!     readable and light fills and outlines dark, `GetThemeSysColor` /
 //!     `GetThemeSysColorBrush` return the same dark system colours as the
@@ -102,6 +104,7 @@ enum Class {
     Button,
     Header,
     Menu,
+    TaskDialog,
     Other,
 }
 
@@ -243,6 +246,7 @@ pub fn replacement(name: &str, app: bool) -> Option<usize> {
         "DrawThemeText" => (&TEXT_FN, hook_text as TextFn as usize),
         "DrawThemeTextEx" => (&TEXT_EX, hook_text_ex as TextExFn as usize),
         "GetThemeColor" if app => (&COLOR, hook_color as ColorFn as usize),
+        "GetThemeColor" => (&COLOR, hook_color_cc as ColorFn as usize),
         "GetThemeSysColor" if app => (&SYS_COLOR, hook_sys_color as SysColorFn as usize),
         "GetThemeSysColorBrush" if app => (&SYS_BRUSH, hook_sys_brush as SysBrushFn as usize),
         "GetCurrentThemeName" if app => (&THEME_NAME, hook_theme_name as ThemeNameFn as usize),
@@ -265,6 +269,7 @@ fn parse_class(list: &str) -> Class {
         "BUTTON" => Class::Button,
         "HEADER" => Class::Header,
         "MENU" => Class::Menu,
+        "TASKDIALOGSTYLE" => Class::TaskDialog,
         _ => Class::Other,
     }
 }
@@ -838,6 +843,29 @@ unsafe extern "system" fn hook_color(
     hr
 }
 
+/// Theme colours the common controls read. Only the task dialog's text is
+/// changed: wxWidgets shows every message box (delete confirmations and the
+/// like) as a task dialog, whose labels take their colour from the theme and
+/// came out black on its dark background. Every other control keeps its own.
+unsafe extern "system" fn hook_color_cc(
+    theme: isize,
+    part: i32,
+    state: i32,
+    prop: i32,
+    out: *mut COLORREF,
+) -> HRESULT {
+    let real: ColorFn = std::mem::transmute(COLOR.load(Ordering::Relaxed));
+    let hr = real(theme, part, state, prop, out);
+    if hr.is_ok()
+        && !out.is_null()
+        && prop == TMT_TEXTCOLOR
+        && class_of(theme).map(|(c, _)| c) == Some(Class::TaskDialog)
+    {
+        *out = COLORREF(crate::chrome::lighten((*out).0));
+    }
+    hr
+}
+
 /// Relative lightness (0..1) of a COLORREF, by the usual luma weights.
 fn luminance(c: u32) -> f32 {
     let (r, g, b) = (c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff);
@@ -914,6 +942,11 @@ mod tests {
         assert_eq!(parse_class("Button-OK;Button"), Class::Button);
         assert_eq!(parse_class("Explorer::ListView;Tab"), Class::Other);
         assert_eq!(parse_class(""), Class::Other);
+        assert_eq!(parse_class("TaskDialogStyle"), Class::TaskDialog);
+        assert_eq!(
+            parse_class("DarkMode_Explorer::TaskDialogStyle"),
+            Class::TaskDialog
+        );
     }
 
     #[test]
